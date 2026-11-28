@@ -1,19 +1,19 @@
 import { BuyerCheckoutForm, CreateNewEventInput } from '../types/veloztix';
 
 /**
- * Clave pública/compartida de demostración para firma de integridad cliente (HMAC-SHA256).
+ * Clave pública/compartida de demostración (solo sandbox local) para firma de integridad cliente (HMAC-SHA256).
  * En producción se deriva por sesión mediante ECDH / WebCrypto CryptoKey no extraíble.
  */
 const CLIENT_HMAC_SECRET =
   import.meta.env.VITE_CLIENT_HMAC_SECRET ||
-  'vt_appsec_2026_hmac_integrity_key_pci_sudeban';
+  'vt_sandbox_client_hmac_integrity_key';
 
 const PII_HASH_SALT =
-  import.meta.env.VITE_PRIVACY_SALT || 'vt_ucab_2026_salt';
+  import.meta.env.VITE_PRIVACY_SALT || 'vt_sandbox_2026_salt';
 
 /**
  * ID de correlación único por sesión almacenado exclusivamente en memoria volátil (RAM).
- * Cumple trazabilidad forense SUDEBAN 12441 y 12221 sin almacenar datos personales ni usar storage persistente.
+ * Cumple trazabilidad forense SUDEBAN Res. 641.10 / Res. 001-21 sin almacenar datos personales ni usar storage persistente.
  */
 let volatileSessionCorrelationId: string | null = null;
 

@@ -45,7 +45,7 @@ export function createMerchantRouter(
     }
   });
 
-  // GET /api/v1/settlements/report - Reporte mock del proveedor externo
+  // GET /api/v1/settlements/report - Reporte mock [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]
   router.get('/settlements/report', (req: Request, res: Response) => {
     const merchantId = (req.query.merchant_id as string) || undefined;
     res.json(externalMockService.getReport(merchantId));
@@ -120,7 +120,7 @@ export function createMerchantRouter(
     }
   );
 
-  // GET /api/v1/audit - Consulta del Ledger de Auditoría (SUDEBAN 12441/12221)
+  // GET /api/v1/audit - Consulta del Ledger de Auditoría (SUDEBAN Res. 641.10 / Res. 001-21)
   router.get('/audit', (req: Request, res: Response, next: NextFunction) => {
     try {
       const logs = auditRepo.findAll();

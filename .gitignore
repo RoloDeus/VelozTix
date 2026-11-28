@@ -7,15 +7,39 @@ yarn-error.log*
 pnpm-debug.log*
 lerna-debug.log*
 
+# Dependencies & Build Artifacts
 node_modules
 dist
 dist-ssr
 *.local
+*.tsbuildinfo
 
-# Environment variables
+# Environment variables (keep *.example templates tracked)
 .env
-.env.local
-.env.production
+.env.*
+!.env.example
+!backend/.env.example
+
+# SQLite local & test artifacts
+*.db
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+backend/data/
+
+# Python artifacts
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# DevSecOps & DAST/SAST/SCA temporary reports
+dast-reports/
+gitleaks-report.json
+semgrep-report.json
+trivy-sca-report.json
+npm-audit-*.json
+pip-audit-report.json
 
 # Editor directories and files
 .vscode/*

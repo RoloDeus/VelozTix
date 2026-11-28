@@ -189,7 +189,7 @@ describe('VelozTix - Matriz de Certificación Técnica (TC-01 a TC-10)', () => {
     assert.ok(!ticket.ticket_qr.includes('V-27999888'));
     assert.ok(!ticket.ticket_qr.includes('captura@ucab.edu.ve'));
 
-    // 6. Traza inmutable en AUDIT_LEDGER (SUDEBAN 12441/12221)
+    // 6. Traza inmutable en AUDIT_LEDGER (SUDEBAN Res. 641.10 / Res. 001-21)
     const auditLogs = container.auditRepo.findByOrderId(orderId);
     const captureAudit = auditLogs.find((a) => a.event_type === 'CAPTURED');
     assert.ok(captureAudit);
@@ -615,7 +615,7 @@ describe('VelozTix - Matriz de Certificación Técnica (TC-01 a TC-10)', () => {
     // Verificar que inicialmente NO hay boletos emitidos
     assert.strictEqual(container.ticketRepo.findByOrderId(orderId).length, 0);
 
-    // 2. Ejecutar reconciliación inyectando el reporte bancario externo que confirma el cobro
+    // 2. Ejecutar reconciliación inyectando el reporte de [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO] que confirma el cobro
     const externalReport = [
       {
         order_id: orderId,
@@ -702,7 +702,7 @@ describe('VelozTix - Matriz de Certificación Técnica (TC-01 a TC-10)', () => {
     assert.strictEqual(activeTickets.length, 1);
     assert.strictEqual(activeTickets[0].status, 'ACTIVE');
 
-    // 2. Ejecutar reconciliación con reporte bancario externo VACÍO (no figura cobro)
+    // 2. Ejecutar reconciliación con reporte [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO] VACÍO (no figura cobro)
     const recRes = await request(app)
       .post('/api/v1/settlements/reconcile')
       .send({

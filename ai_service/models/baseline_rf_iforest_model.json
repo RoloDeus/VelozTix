@@ -2,7 +2,7 @@
   "model_name": "VelozTix Hybrid Anti-Bot & Anti-Scalping Baseline (RandomForest + IsolationForest)",
   "model_version": "1.0.0-baseline",
   "trained_at": "2026-11-07T17:25:00Z",
-  "author": "Leonel Rojas (Equipo A - UCAB)",
+  "author": "Leonel Rojas (Equipo 3 - UCAB)",
   "features": [
     "dwell_time",
     "scroll_depth",

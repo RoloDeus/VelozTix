@@ -3,9 +3,9 @@
   "dataset_total_samples": 2500,
   "train_samples": 2000,
   "test_samples": 500,
-  "training_duration_ms": 1230.63,
-  "inference_latency_avg_ms": 0.0354,
-  "inference_latency_p95_ms": 0.043,
+  "training_duration_ms": 1660.84,
+  "inference_latency_avg_ms": 0.0481,
+  "inference_latency_p95_ms": 0.0678,
   "meets_sla_under_80ms": true,
   "metrics": {
     "total_evaluated": 500,

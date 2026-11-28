@@ -3,7 +3,7 @@
 VelozTix — Microservicio de IA de Análisis de Comportamiento y Antifraude (FastAPI)
 ===================================================================================
 Cátedra: Desarrollo de Software Fintech (UCAB) — Prof. José Leonardo González Villanueva
-Equipo A: Rolando Rodrigo Varela, Jesús Acosta, Leonel Rojas (Responsable IA)
+Equipo 3: Rolando Rodrigo Varela, Jesús Acosta, Leonel Rojas (Responsable IA)
 
 Implementa el Recurso Clave descrito en la Sección 5 y 6.7 del Documento de Concepto:
   - Microservicio de IA en Python con FastAPI para inferencia en tiempo real (< 80 ms)
@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import json
 import math
+import os
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -232,12 +233,30 @@ try:
         version="1.0.0",
     )
 
+    allowed_origins = [
+        origin.strip()
+        for origin in os.getenv(
+            "CORS_ORIGINS",
+            "http://localhost:5173,http://127.0.0.1:5173,http://localhost:8000,http://127.0.0.1:8000",
+        ).split(",")
+        if origin.strip()
+    ]
+
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=["*"],
-        allow_Methods=["*"],
-        allow_headers=["*"],
+        allow_origins=allowed_origins,
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Content-Type", "Authorization", "X-VelozTix-API-Key"],
     )
+
+    @app.middleware("http")
+    async def add_security_headers(request, call_next):
+        response = await call_next(request)
+        response.headers["X-Frame-Options"] = "DENY"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Cache-Control"] = "no-store"
+        return response
 
     @app.get("/health")
     def health_check() -> Dict[str, Any]:

@@ -1,5 +1,9 @@
 import { Iso8583AuthorizationTraceDto } from '../types/openapi.js';
 
+/**
+ * Emulador de mensajería financiera ISO 8583 (MTI 0100/0110).
+ * Entorno: [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO] (sin conexión bancaria real).
+ */
 export interface IIsoSwitchGateway {
   requestAuthorization(params: {
     merchantId: string;
