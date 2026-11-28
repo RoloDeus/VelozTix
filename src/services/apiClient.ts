@@ -8,6 +8,7 @@ import {
   CreateNewEventInput,
   EventItem,
   FLAT_FEE_PER_TICKET_USD,
+  OrderCommercialStatus,
   PosterTheme,
   ReconciliationRow,
   TicketOrder,
@@ -379,19 +380,21 @@ let pendingUnmatchedPaymentResolved = false;
 let blockedBotsCount = 24;
 
 // Intento de sincronización silenciosa con el Backend en el inicio
-void syncEventsFromBackendSilently();
+void fetchLiveEvents();
 
-async function syncEventsFromBackendSilently(): Promise<void> {
+export async function fetchLiveEvents(): Promise<EventItem[]> {
   try {
     const res = await fetch(`${BACKEND_BASE_URL}/events`, {
       method: 'GET',
       headers: { Accept: 'application/json' },
     });
-    if (!res.ok) return;
+    if (!res.ok) return getEventsCatalog();
 
     const backendEvents = await res.json();
     if (Array.isArray(backendEvents) && backendEvents.length > 0) {
       isBackendLive = true;
+      // Author's anti-vibecoding note: sincronizar cupos reales desde Redis/SQLite preservando priceBs a la tasa BCV vigente
+      const activeRate = currentBcvRateInfo.rate_bs || BCV_RATE_BS;
       eventsStore = eventsStore.map((localEv) => {
         const remote = backendEvents.find(
           (b: any) => b.event_id === localEv.id || b.event_id === localEv.slug
@@ -399,7 +402,7 @@ async function syncEventsFromBackendSilently(): Promise<void> {
         if (!remote) return localEv;
         return {
           ...localEv,
-          priceBs: remote.ticket_price_bs || localEv.priceBs,
+          priceBs: Math.round(localEv.priceUsd * activeRate * 100) / 100,
           totalCapacity: remote.total_stock || localEv.totalCapacity,
           availableCount: remote.available_stock ?? localEv.availableCount,
           reservedCount: remote.reserved_stock ?? localEv.reservedCount,
@@ -410,7 +413,10 @@ async function syncEventsFromBackendSilently(): Promise<void> {
   } catch {
     isBackendLive = false;
   }
+  return getEventsCatalog();
 }
+
+export const syncEventsFromBackend = fetchLiveEvents;
 
 // ============================================================================
 // SERVICIOS DE EVENTOS Y CARTELERA
@@ -856,6 +862,226 @@ export function cancelOrReverseTicketOrder(orderId: string): TicketOrder {
 // PORTAL ORGANIZADOR: ÓRDENES, CONCILIACIÓN Y ANALÍTICA COMERCIAL
 // ============================================================================
 
+export interface PaginationMeta {
+  page: number;
+  page_size: number;
+  total_items: number;
+  total_pages: number;
+  has_next: boolean;
+  has_prev: boolean;
+}
+
+export interface MerchantOrdersSummary {
+  total_orders: number;
+  pending_reconciliation_count: number;
+  total_tickets_sold: number;
+  subtotal_tickets_usd: number;
+  gross_collected_usd: number;
+  gross_collected_bs: number;
+  veloz_percentage_fee_usd: number;
+  veloz_flat_fee_usd: number;
+  veloz_commission_usd: number;
+  net_payout_usd: number;
+}
+
+export interface PaginatedOrdersResult {
+  items: TicketOrder[];
+  pagination: PaginationMeta;
+  summary: MerchantOrdersSummary | null;
+}
+
+export interface FetchOrganizerOrdersParams {
+  page?: number;
+  pageSize?: number;
+  status?: 'all' | OrderCommercialStatus;
+  sort?: 'recent' | 'reconciliation_priority';
+}
+
+interface BackendMerchantOrderDto {
+  order_id: string;
+  event_id: string;
+  event_title: string;
+  customer_hash: string;
+  dni_masked: string;
+  phone_masked: string;
+  status: string;
+  quantity: number;
+  bcv_exchange_rate: number;
+  gross_amount_bs: number;
+  payment_reference: string | null;
+  de37_rrn: string;
+  ticket_count: number;
+  active_ticket_qr: string | null;
+  profile_tag: string;
+  has_pending_issue: boolean;
+  created_at: string;
+}
+
+interface BackendPaginatedOrdersResponse {
+  items: BackendMerchantOrderDto[];
+  pagination: PaginationMeta;
+  summary: MerchantOrdersSummary;
+}
+
+let lastMerchantSummary: MerchantOrdersSummary | null = null;
+
+function mapRemoteOrderToTicketOrder(ord: BackendMerchantOrderDto): TicketOrder {
+  const matchedEvent = eventsStore.find((e) => e.id === ord.event_id);
+  const rate =
+    ord.bcv_exchange_rate || currentBcvRateInfo.rate_bs || BCV_RATE_BS;
+  const qty = Math.max(1, Number(ord.quantity) || 1);
+  const unitPriceUsd =
+    matchedEvent?.priceUsd ??
+    Number((ord.gross_amount_bs / qty / rate).toFixed(2));
+  const pricing = calculateVelozTixPricing(unitPriceUsd, qty, rate);
+
+  let status: TicketOrder['status'] = 'pending';
+  if (
+    ord.status === 'SETTLED' ||
+    ord.status === 'CAPTURED' ||
+    ord.status === 'RECONCILED'
+  ) {
+    status = 'paid';
+  } else if (ord.status === 'REVERSED' || ord.status === 'REFUND_PENDING') {
+    status = 'cancelled';
+  }
+
+  const paymentRef = ord.payment_reference || ord.de37_rrn || ord.order_id;
+  const qrToken = `PAGO_MOVIL|BANCO:0102|RIF:J501234567|TEL:0414-4589|MONTO_BS:${Number(ord.gross_amount_bs).toFixed(2)}|MONTO_USD:${pricing.totalUsd.toFixed(2)}|REF:${ord.order_id}`;
+
+  return {
+    id: ord.order_id,
+    eventId: ord.event_id,
+    eventTitle: matchedEvent?.title || ord.event_title || ord.event_id,
+    eventDateLabel: matchedEvent?.dateLabel || 'Fecha confirmada',
+    eventTimeLabel: matchedEvent?.timeLabel || 'Horario del evento',
+    eventVenue: matchedEvent?.venue || 'Caracas',
+    posterTheme: matchedEvent?.posterTheme || 'violet',
+    quantity: qty,
+    unitPriceUsd,
+    subtotalTicketsUsd: pricing.subtotalUsd,
+    percentageFeeUsd: pricing.percentageFeeUsd,
+    flatFeeUsd: pricing.flatFeeUsd,
+    totalCommissionUsd: pricing.totalCommissionUsd,
+    totalUsd: pricing.totalUsd,
+    totalBs: Number(ord.gross_amount_bs) || pricing.totalBs,
+    netOrganizerUsd: pricing.netOrganizerUsd,
+    status,
+    createdAtIso: ord.created_at,
+    buyerName: 'Asistente Verificado',
+    maskedCedula: ord.dni_masked || 'V-**.*00.000',
+    maskedPhone: ord.phone_masked || '0414-***-0000',
+    maskedEmail: 'asistente@protegido.ve',
+    customerHashInternal: ord.customer_hash,
+    pagoMovil: {
+      bankName: 'Banco de Venezuela (0102)',
+      bankCode: '0102',
+      rif: 'J-501234567',
+      phone: '0414-4589',
+      conceptRef: paymentRef,
+      qrPayload: qrToken,
+      expiresAtIso: new Date(
+        new Date(ord.created_at).getTime() + 300_000
+      ).toISOString(),
+      ttlSeconds: 300,
+    },
+    gatePassQr: ord.active_ticket_qr || '',
+    reconciled: ord.status === 'RECONCILED',
+    buyerProfileInternal:
+      ord.profile_tag === 'COMPRADOR_INDECISO' ? 'indeciso' : 'fan_directo',
+  };
+}
+
+function paginateLocalOrders(
+  page: number,
+  pageSize: number,
+  status: 'all' | OrderCommercialStatus
+): PaginatedOrdersResult {
+  const filtered =
+    status === 'all'
+      ? [...ordersStore]
+      : ordersStore.filter((o) => o.status === status);
+  const totalItems = filtered.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const offset = (safePage - 1) * pageSize;
+  return {
+    items: filtered.slice(offset, offset + pageSize),
+    pagination: {
+      page: safePage,
+      page_size: pageSize,
+      total_items: totalItems,
+      total_pages: totalPages,
+      has_next: safePage < totalPages,
+      has_prev: safePage > 1,
+    },
+    summary: lastMerchantSummary,
+  };
+}
+
+export async function fetchLiveOrganizerOrders(
+  params: FetchOrganizerOrdersParams = {}
+): Promise<PaginatedOrdersResult> {
+  const page = Math.max(1, params.page ?? 1);
+  const pageSize = Math.min(50, Math.max(1, params.pageSize ?? 10));
+  const status = params.status ?? 'all';
+  const sort = params.sort ?? 'recent';
+
+  try {
+    // Author's anti-vibecoding note: paginación real server-side (10 filas/petición) con totales globales desde SQLite
+    const query = new URLSearchParams({
+      page: String(page),
+      page_size: String(pageSize),
+      status,
+      sort,
+    });
+    const res = await fetch(
+      `${BACKEND_BASE_URL}/merchant/orders?${query.toString()}`,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+          'X-VelozTix-API-Key': API_KEY,
+        },
+      }
+    );
+    if (!res.ok) {
+      return paginateLocalOrders(page, pageSize, status);
+    }
+
+    const payload = (await res.json()) as BackendPaginatedOrdersResponse;
+    if (!payload || !Array.isArray(payload.items)) {
+      return paginateLocalOrders(page, pageSize, status);
+    }
+
+    isBackendLive = true;
+    lastMerchantSummary = payload.summary;
+
+    const mappedRemote = payload.items.map(mapRemoteOrderToTicketOrder);
+    const mergedMap = new Map<string, TicketOrder>();
+    for (const o of ordersStore) {
+      mergedMap.set(o.id, o);
+    }
+    for (const r of mappedRemote) {
+      mergedMap.set(r.id, r);
+    }
+    ordersStore = Array.from(mergedMap.values());
+
+    if (payload.summary.total_orders === 0) {
+      return paginateLocalOrders(page, pageSize, status);
+    }
+
+    return {
+      items: mappedRemote,
+      pagination: payload.pagination,
+      summary: payload.summary,
+    };
+  } catch {
+    // Fallback silencioso a paginación en memoria si el backend está offline
+    return paginateLocalOrders(page, pageSize, status);
+  }
+}
+
 export function getAllOrders(): TicketOrder[] {
   return [...ordersStore];
 }
@@ -872,70 +1098,165 @@ export interface ReconciliationSummary {
   allMatched: boolean;
   pendingCount: number;
   rows: ReconciliationRow[];
+  pagination?: PaginationMeta;
+}
+
+function mapOrderToReconciliationRow(ord: TicketOrder): ReconciliationRow {
+  const percentageFeeUsd = Number(
+    (ord.subtotalTicketsUsd * COMMISSION_RATE).toFixed(2)
+  );
+  const flatFeeUsd = Number(
+    (ord.quantity * FLAT_FEE_PER_TICKET_USD).toFixed(2)
+  );
+  const veloztixCommissionUsd = Number(
+    (percentageFeeUsd + flatFeeUsd).toFixed(2)
+  );
+  const netOrganizerUsd = Number(
+    (ord.totalUsd - veloztixCommissionUsd).toFixed(2)
+  );
+  const hasMissingTicket = !ord.gatePassQr;
+  const refDisplay = ord.pagoMovil.conceptRef.startsWith('VT-')
+    ? `PM-${ord.pagoMovil.conceptRef.replace('VT-', '90')}`
+    : ord.pagoMovil.conceptRef;
+
+  return {
+    id: `rec-${ord.id}`,
+    orderId: ord.id,
+    eventId: ord.eventId,
+    eventTitle: ord.eventTitle,
+    buyerDisplay: `${ord.buyerName} (${ord.maskedCedula})`,
+    quantity: ord.quantity,
+    subtotalTicketsUsd: ord.subtotalTicketsUsd,
+    amountUsd: ord.totalUsd,
+    amountBs: ord.totalBs,
+    percentageFeeUsd,
+    flatFeeUsd,
+    veloztixCommissionUsd,
+    netOrganizerUsd,
+    paymentRef: refDisplay,
+    state: hasMissingTicket ? 'payment_without_ticket' : 'matched',
+    note: hasMissingTicket
+      ? 'Pago Móvil recibido · Pendiente emitir entrada al comprador'
+      : 'Pago Móvil verificado y entrada activa',
+  };
+}
+
+function buildPendingSeedRow(): ReconciliationRow {
+  const pendingPricing = calculateVelozTixPricing(
+    8.0,
+    2,
+    currentBcvRateInfo.rate_bs
+  );
+  return {
+    id: 'rec-pending-pm',
+    orderId: 'VT-84877',
+    eventId: 'evt-cyberfest-26',
+    eventTitle: 'CyberFest UCAB 2026: Valorant Finals & Indie Party',
+    buyerDisplay: 'Carlos Mendoza (V-**.*39.104)',
+    quantity: 2,
+    subtotalTicketsUsd: pendingPricing.subtotalUsd,
+    amountUsd: pendingPricing.totalUsd,
+    amountBs: pendingPricing.totalBs,
+    percentageFeeUsd: pendingPricing.percentageFeeUsd,
+    flatFeeUsd: pendingPricing.flatFeeUsd,
+    veloztixCommissionUsd: pendingPricing.totalCommissionUsd,
+    netOrganizerUsd: pendingPricing.netOrganizerUsd,
+    paymentRef: 'PM-9084877',
+    state: 'payment_without_ticket',
+    note: 'Pago Móvil recibido en cuenta · Pendiente emitir entrada al comprador',
+  };
+}
+
+export async function fetchLiveReconciliationPage(
+  page = 1,
+  pageSize = 10
+): Promise<ReconciliationSummary> {
+  const result = await fetchLiveOrganizerOrders({
+    page,
+    pageSize,
+    status: 'paid',
+    sort: 'reconciliation_priority',
+  });
+
+  if (isBackendLive && result.summary && result.summary.total_orders > 0) {
+    const pageRows = result.items.map(mapOrderToReconciliationRow);
+    if (page === 1 && !pendingUnmatchedPaymentResolved) {
+      pageRows.unshift(buildPendingSeedRow());
+      if (pageRows.length > pageSize) {
+        pageRows.pop();
+      }
+    }
+
+    pageRows.sort((a, b) => {
+      const aPending = a.state !== 'matched' ? 0 : 1;
+      const bPending = b.state !== 'matched' ? 0 : 1;
+      return aPending - bPending;
+    });
+
+    const extraPending = !pendingUnmatchedPaymentResolved ? 1 : 0;
+    const totalItems = result.pagination.total_items + extraPending;
+    const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+    const safePage = Math.min(Math.max(1, page), totalPages);
+    const pendingCount =
+      result.summary.pending_reconciliation_count + extraPending;
+
+    return {
+      subtotalTicketsUsd: result.summary.subtotal_tickets_usd,
+      grossUsd: result.summary.gross_collected_usd,
+      grossBs: result.summary.gross_collected_bs,
+      reconciledTicketsCount: result.summary.total_tickets_sold,
+      veloztixPercentageFeeUsd: result.summary.veloz_percentage_fee_usd,
+      veloztixFlatFeeUsd: result.summary.veloz_flat_fee_usd,
+      veloztixTotalCommissionUsd: result.summary.veloz_commission_usd,
+      netOrganizerUsd: result.summary.net_payout_usd,
+      allMatched: pendingCount === 0,
+      pendingCount,
+      rows: pageRows,
+      pagination: {
+        page: safePage,
+        page_size: pageSize,
+        total_items: totalItems,
+        total_pages: totalPages,
+        has_next: safePage < totalPages,
+        has_prev: safePage > 1,
+      },
+    };
+  }
+
+  const localSummary = getReconciliationSummary();
+  const totalItems = localSummary.rows.length;
+  const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+  const offset = (safePage - 1) * pageSize;
+
+  return {
+    ...localSummary,
+    rows: localSummary.rows.slice(offset, offset + pageSize),
+    pagination: {
+      page: safePage,
+      page_size: pageSize,
+      total_items: totalItems,
+      total_pages: totalPages,
+      has_next: safePage < totalPages,
+      has_prev: safePage > 1,
+    },
+  };
 }
 
 export function getReconciliationSummary(): ReconciliationSummary {
   const paidOrders = ordersStore.filter((o) => o.status === 'paid');
-
-  const rows: ReconciliationRow[] = paidOrders.map((ord) => {
-    const percentageFeeUsd = Number(
-      (ord.subtotalTicketsUsd * COMMISSION_RATE).toFixed(2)
-    );
-    const flatFeeUsd = Number(
-      (ord.quantity * FLAT_FEE_PER_TICKET_USD).toFixed(2)
-    );
-    const veloztixCommissionUsd = Number(
-      (percentageFeeUsd + flatFeeUsd).toFixed(2)
-    );
-    const netOrganizerUsd = Number(
-      (ord.totalUsd - veloztixCommissionUsd).toFixed(2)
-    );
-
-    return {
-      id: `rec-${ord.id}`,
-      orderId: ord.id,
-      eventId: ord.eventId,
-      eventTitle: ord.eventTitle,
-      buyerDisplay: `${ord.buyerName} (${ord.maskedCedula})`,
-      quantity: ord.quantity,
-      subtotalTicketsUsd: ord.subtotalTicketsUsd,
-      amountUsd: ord.totalUsd,
-      amountBs: ord.totalBs,
-      percentageFeeUsd,
-      flatFeeUsd,
-      veloztixCommissionUsd,
-      netOrganizerUsd,
-      paymentRef: `PM-${ord.id.replace('VT-', '90')}`,
-      state: 'matched',
-      note: 'Pago Móvil verificado y entrada activa',
-    };
-  });
+  const rows: ReconciliationRow[] = paidOrders.map(mapOrderToReconciliationRow);
 
   if (!pendingUnmatchedPaymentResolved) {
-    const pendingPricing = calculateVelozTixPricing(
-      8.0,
-      2,
-      currentBcvRateInfo.rate_bs
-    );
-    rows.unshift({
-      id: 'rec-pending-pm',
-      orderId: 'VT-84877',
-      eventId: 'evt-cyberfest-26',
-      eventTitle: 'CyberFest UCAB 2026: Valorant Finals & Indie Party',
-      buyerDisplay: 'Carlos Mendoza (V-**.*39.104)',
-      quantity: 2,
-      subtotalTicketsUsd: pendingPricing.subtotalUsd,
-      amountUsd: pendingPricing.totalUsd,
-      amountBs: pendingPricing.totalBs,
-      percentageFeeUsd: pendingPricing.percentageFeeUsd,
-      flatFeeUsd: pendingPricing.flatFeeUsd,
-      veloztixCommissionUsd: pendingPricing.totalCommissionUsd,
-      netOrganizerUsd: pendingPricing.netOrganizerUsd,
-      paymentRef: 'PM-9084877',
-      state: 'payment_without_ticket',
-      note: 'Pago Móvil recibido en cuenta · Pendiente emitir entrada al comprador',
-    });
+    rows.unshift(buildPendingSeedRow());
   }
+
+  // Author's anti-vibecoding note: garantizar que los casos pendientes aparezcan siempre arriba en Cierre y Conciliación
+  rows.sort((a, b) => {
+    const aPending = a.state !== 'matched' ? 0 : 1;
+    const bPending = b.state !== 'matched' ? 0 : 1;
+    return aPending - bPending;
+  });
 
   const matchedRows = rows.filter((r) => r.state === 'matched');
   const reconciledTicketsCount = matchedRows.reduce(

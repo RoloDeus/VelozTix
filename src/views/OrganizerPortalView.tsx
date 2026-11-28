@@ -33,6 +33,7 @@ import {
 } from '../types/veloztix';
 import {
   AudienceAnalyticsSummary,
+  PaginationMeta,
   ReconciliationSummary,
 } from '../services/apiClient';
 import { EventPosterArt } from '../components/EventPosterArt';
@@ -58,6 +59,12 @@ interface OrganizerPortalViewProps {
   reconciliation: ReconciliationSummary;
   analytics: AudienceAnalyticsSummary;
   bcvRate?: BcvExchangeRateInfo;
+  ordersFilter?: 'all' | OrderCommercialStatus;
+  ordersPagination?: PaginationMeta;
+  ordersTotalCount?: number;
+  onChangeOrderFilter?: (filter: 'all' | OrderCommercialStatus) => void;
+  onChangeOrdersPage?: (page: number) => void;
+  onChangeReconciliationPage?: (page: number) => void;
   onCreateEvent: (input: CreateNewEventInput) => void;
   onConfirmOrderManually: (orderId: string) => void;
   onCancelOrderManually: (orderId: string) => void;
@@ -78,12 +85,82 @@ interface NewEventDraftState {
   description: string;
 }
 
+// Author's anti-vibecoding note: pie de paginación compacto para listados server-side de 10 registros por página
+const PaginationFooter: React.FC<{
+  pagination?: PaginationMeta;
+  onPageChange?: (page: number) => void;
+}> = ({ pagination, onPageChange }) => {
+  if (!pagination || pagination.total_items === 0) return null;
+
+  const { page, page_size, total_items, total_pages, has_prev, has_next } =
+    pagination;
+  const start = (page - 1) * page_size + 1;
+  const end = Math.min(page * page_size, total_items);
+
+  const pageNumbers: number[] = [];
+  const startPage = Math.max(1, page - 2);
+  const endPage = Math.min(total_pages, startPage + 4);
+  for (let p = startPage; p <= endPage; p += 1) {
+    pageNumbers.push(p);
+  }
+
+  return (
+    <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-zinc-800/80 pt-4 text-xs text-zinc-400">
+      <span>
+        Mostrando <strong className="text-zinc-200">{start}–{end}</strong> de{' '}
+        <strong className="text-zinc-200">{total_items}</strong> registros
+      </span>
+
+      <div className="flex items-center gap-1.5">
+        <button
+          type="button"
+          disabled={!has_prev}
+          onClick={() => onPageChange?.(page - 1)}
+          className="rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-1.5 font-semibold text-zinc-300 transition hover:border-zinc-700 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          Anterior
+        </button>
+
+        {pageNumbers.map((num) => (
+          <button
+            key={num}
+            type="button"
+            onClick={() => onPageChange?.(num)}
+            className={`min-w-[32px] rounded-xl px-2.5 py-1.5 font-bold transition ${
+              num === page
+                ? 'bg-violet-600 text-white shadow-sm'
+                : 'border border-zinc-800 bg-zinc-950 text-zinc-400 hover:border-zinc-700 hover:text-white'
+            }`}
+          >
+            {num}
+          </button>
+        ))}
+
+        <button
+          type="button"
+          disabled={!has_next}
+          onClick={() => onPageChange?.(page + 1)}
+          className="rounded-xl border border-zinc-800 bg-zinc-950 px-3 py-1.5 font-semibold text-zinc-300 transition hover:border-zinc-700 hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+        >
+          Siguiente
+        </button>
+      </div>
+    </div>
+  );
+};
+
 export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
   events,
   orders,
   reconciliation,
   analytics,
   bcvRate,
+  ordersFilter: controlledFilter,
+  ordersPagination,
+  ordersTotalCount,
+  onChangeOrderFilter,
+  onChangeOrdersPage,
+  onChangeReconciliationPage,
   onCreateEvent,
   onConfirmOrderManually,
   onCancelOrderManually,
@@ -93,9 +170,10 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
 }) => {
   const activeRateBs = bcvRate?.rate_bs ?? BCV_RATE_BS;
   const [activeTab, setActiveTab] = useState<OrganizerTab>('events');
-  const [orderFilter, setOrderFilter] = useState<'all' | OrderCommercialStatus>(
-    'all'
-  );
+  const [localOrderFilter, setLocalOrderFilter] = useState<
+    'all' | OrderCommercialStatus
+  >('all');
+  const orderFilter = controlledFilter ?? localOrderFilter;
 
   const todayIso = getTodayIsoDate();
 
@@ -242,10 +320,11 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
     }
   };
 
-  const filteredOrders =
-    orderFilter === 'all'
-      ? orders
-      : orders.filter((o) => o.status === orderFilter);
+  const filteredOrders = controlledFilter
+    ? orders
+    : orderFilter === 'all'
+    ? orders
+    : orders.filter((o) => o.status === orderFilter);
 
   const statusBadge = (status: OrderCommercialStatus) => {
     if (status === 'paid') {
@@ -326,7 +405,10 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
 
         <button
           type="button"
-          onClick={() => setActiveTab('orders')}
+          onClick={() => {
+            setActiveTab('orders');
+            onChangeOrdersPage?.(1);
+          }}
           className={`flex items-center gap-2 whitespace-nowrap rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
             activeTab === 'orders'
               ? 'bg-white text-zinc-950 shadow-sm'
@@ -334,12 +416,17 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
           }`}
         >
           <Users className="h-4 w-4" />
-          <span>Gestión de Compras y Órdenes ({orders.length})</span>
+          <span>
+            Gestión de Compras y Órdenes ({ordersTotalCount ?? orders.length})
+          </span>
         </button>
 
         <button
           type="button"
-          onClick={() => setActiveTab('reconciliation')}
+          onClick={() => {
+            setActiveTab('reconciliation');
+            onChangeReconciliationPage?.(1);
+          }}
           className={`flex items-center gap-2 whitespace-nowrap rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
             activeTab === 'reconciliation'
               ? 'bg-white text-zinc-950 shadow-sm'
@@ -532,7 +619,10 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
                 <button
                   key={f.id}
                   type="button"
-                  onClick={() => setOrderFilter(f.id)}
+                  onClick={() => {
+                    setLocalOrderFilter(f.id);
+                    onChangeOrderFilter?.(f.id);
+                  }}
                   className={`rounded-xl px-3 py-1.5 text-xs font-semibold transition ${
                     orderFilter === f.id
                       ? 'bg-violet-600 text-white'
@@ -639,6 +729,11 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
               </tbody>
             </table>
           </div>
+
+          <PaginationFooter
+            pagination={ordersPagination}
+            onPageChange={onChangeOrdersPage}
+          />
         </div>
       )}
 
@@ -776,7 +871,13 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-800/80">
-                  {reconciliation.rows.map((row) => (
+                  {[...reconciliation.rows]
+                    .sort((a, b) => {
+                      const aPending = a.state !== 'matched' ? 0 : 1;
+                      const bPending = b.state !== 'matched' ? 0 : 1;
+                      return aPending - bPending;
+                    })
+                    .map((row) => (
                     <tr key={row.id} className="hover:bg-zinc-800/30">
                       <td className="px-4 py-3.5">
                         <span className="block font-mono text-xs font-bold text-white">
@@ -837,6 +938,11 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
                 </tbody>
               </table>
             </div>
+
+            <PaginationFooter
+              pagination={reconciliation.pagination}
+              onPageChange={onChangeReconciliationPage}
+            />
           </div>
         </div>
       )}
