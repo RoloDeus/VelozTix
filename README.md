@@ -1,8 +1,8 @@
 # VelozTix — Boletería Comercial con Pago Móvil Instantáneo y QR Digital
 
 **Cátedra:** Desarrollo de Software Fintech (Universidad Católica Andrés Bello - UCAB)  
-**Proyecto:** Plataforma de Boletería y Pasarela Merchant Mediator con Conciliación ISO 8583 y Bóveda PII  
-**Equipo A:** Rolando Rodrigo Varela · Jesús Acosta · Leonel Rojas  
+**Proyecto:** Plataforma de Boletería y Pasarela Merchant Mediator (InstaPago [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]) con Conciliación ISO 8583 y Bóveda PII  
+**Equipo 3:** Rolando Rodrigo Varela · Jesús Acosta · Leonel Rojas  
 
 ---
 
@@ -127,14 +127,14 @@ En cumplimiento de las directivas de seguridad bancaria y comercio electrónico 
 | :--- | :---: | :--- |
 | `/api/v1/orders/authorize` | `POST` | Valida telemetría (< 80 ms), bloquea bots (`REJECT_BOT` 403), reserva stock con TTL (300s), genera traza ISO 8583 MTI 0100/0110 y emite QR dinámico firmado. Requiere header `Idempotency-Key`. |
 | `/api/v1/orders/{order_id}/status` | `GET` | Consulta estado en tiempo real. Retorna `ticket_qr` como `null` en `AUTHORIZED`, y entrega el JWT firmado cuando el estado es `SETTLED` o `RECONCILED`. |
-| `/api/v1/webhooks/pago-movil` | `POST` | Webhook de pasarela bancaria. Valida firma `X-Signature` HMAC-SHA256 sobre `req.rawBody` (401 si falla) e idempotencia (< 15 ms). Procesa `payment.captured` (MTI 0200) o `payment.failed` (MTI 0400). |
+| `/api/v1/webhooks/pago-movil` | `POST` | Webhook de pasarela bancaria InstaPago [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]. Valida firma `X-Signature` HMAC-SHA256 sobre `req.rawBody` (401 si falla) e idempotencia (< 15 ms). Procesa `payment.captured` (MTI 0200) o `payment.failed` (MTI 0400). |
 | `/api/v1/settlements/reconcile` | `POST` | Motor de conciliación contable de 3 vías contra reporte del banco/adquirente. |
 | `/api/v1/sandbox/trigger-webhook` | `POST` | Disparador de pruebas seguro del lado del servidor para emular confirmaciones bancarias sin filtrar secretos. |
-| `/settlements/report` | `GET` | Mock del reporte de liquidación bancaria del adquirente externo. |
+| `/settlements/report` | `GET` | Mock del reporte de liquidación bancaria de InstaPago [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]. |
 
 ### Lógica del Motor de Conciliación (Worker de 3 Vías)
 * **Caso A (Matched):** Orden en `SETTLED` que coincide por `order_id`, `payment_reference` o `de37_rrn` con el mismo monto en el reporte bancario. Pasa a estado **`RECONCILED`**.
-* **Caso B (Auto-reparación / Pasarela Caída):** Pago registrado en el banco pero la orden quedó en `AUTHORIZED` o `REVERSED` debido a falla en la entrega del webhook. El motor verifica stock:
+* **Caso B (Auto-reparación / Pasarela Caída):** Pago registrado en InstaPago [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO] pero la orden quedó en `AUTHORIZED` o `REVERSED` debido a falla en la entrega del webhook. El motor verifica stock:
   * Si hay inventario disponible, emite los boletos automáticamente y pasa la orden a **`RECONCILED`**.
   * Si el evento ya se agotó (`SOLD_OUT`), marca la orden como **`REFUND_PENDING`** y genera una alerta contable para evitar sobreventa.
 * **Caso C (Revocación Inmediata / Fraude):** Orden con boletos emitidos en `SETTLED` pero sin ningún respaldo de cobro en el reporte bancario externo. Los boletos se revocan inmediatamente a estado **`REVOKED`** y se audita la discrepancia.

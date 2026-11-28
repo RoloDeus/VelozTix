@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   AppRole,
+  BcvExchangeRateInfo,
   BuyerCheckoutForm,
   BuyerStep,
   CreateNewEventInput,
@@ -16,8 +17,11 @@ import {
   confirmTicketOrderPayment,
   createOrganizerEvent,
   createTicketReservation,
+  fetchLiveBcvRate,
+  fetchLiveTelemetryAnalytics,
   getAllOrders,
   getAudienceAnalytics,
+  getCurrentBcvRate,
   getEventById,
   getEventsCatalog,
   getReconciliationSummary,
@@ -42,6 +46,9 @@ export function App() {
     getReconciliationSummary()
   );
   const [analytics, setAnalytics] = useState(() => getAudienceAnalytics());
+  const [bcvRate, setBcvRate] = useState<BcvExchangeRateInfo>(() =>
+    getCurrentBcvRate()
+  );
 
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [ticketQty, setTicketQty] = useState<number>(1);
@@ -50,9 +57,23 @@ export function App() {
     createEmptyCheckoutFormState()
   );
 
+  const refreshStoreViews = useCallback(() => {
+    setEvents(getEventsCatalog());
+    setOrders(getAllOrders());
+    setReconciliation(getReconciliationSummary());
+    setAnalytics(getAudienceAnalytics());
+  }, []);
+
   useEffect(() => {
     enforceZeroPersistentPiiStorage();
-  }, []);
+    fetchLiveBcvRate().then((rate) => {
+      setBcvRate(rate);
+      refreshStoreViews();
+    });
+    fetchLiveTelemetryAnalytics().then((nextAnalytics) => {
+      setAnalytics(nextAnalytics);
+    });
+  }, [refreshStoreViews]);
 
   const [activeOrder, setActiveOrder] = useState<TicketOrder | null>(null);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
@@ -67,13 +88,6 @@ export function App() {
     captureSnapshot,
     resetSessionTelemetry,
   } = useBehavioralTelemetry();
-
-  const refreshStoreViews = useCallback(() => {
-    setEvents(getEventsCatalog());
-    setOrders(getAllOrders());
-    setReconciliation(getReconciliationSummary());
-    setAnalytics(getAudienceAnalytics());
-  }, []);
 
   const selectedEvent = selectedEventId
     ? events.find((e) => e.id === selectedEventId) ||
@@ -123,9 +137,11 @@ export function App() {
       setCheckoutForm(createEmptyCheckoutFormState());
       setActiveOrder(reservedOrder);
       refreshStoreViews();
+      fetchLiveTelemetryAnalytics().then(setAnalytics);
       setBuyerStep('payment_qr');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
+      fetchLiveTelemetryAnalytics().then(setAnalytics);
       setCheckoutError(
         err instanceof Error
           ? err.message
@@ -205,7 +221,8 @@ export function App() {
     setReconciliation(nextRec);
     setEvents(getEventsCatalog());
     setOrders(getAllOrders());
-    setAnalytics(getAudienceAnalytics());
+    const nextAnalytics = await fetchLiveTelemetryAnalytics();
+    setAnalytics(nextAnalytics);
   };
 
   const handlePreviewEventFromOrganizer = (ev: EventItem) => {
@@ -219,6 +236,9 @@ export function App() {
         activeRole={activeRole}
         onChangeRole={(role) => {
           setActiveRole(role);
+          if (role === 'organizer') {
+            fetchLiveTelemetryAnalytics().then(setAnalytics);
+          }
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         onGoHome={handleGoHome}
@@ -243,6 +263,7 @@ export function App() {
                 onBuyTickets={handleStartCheckout}
                 noticeMessage={catalogNotice}
                 onDismissNotice={() => setCatalogNotice(null)}
+                bcvRate={bcvRate}
               />
             )}
 
@@ -259,6 +280,7 @@ export function App() {
                 onGenerateOrder={handleGeneratePaymentOrder}
                 isSubmitting={isProcessing}
                 errorMessage={checkoutError}
+                bcvRate={bcvRate}
               />
             )}
 
@@ -268,6 +290,7 @@ export function App() {
                 onConfirmPayment={handleConfirmPayment}
                 onCancelOrExpire={handleCancelOrExpireOrder}
                 isProcessing={isProcessing}
+                bcvRate={bcvRate}
               />
             )}
 
@@ -284,11 +307,15 @@ export function App() {
             orders={orders}
             reconciliation={reconciliation}
             analytics={analytics}
+            bcvRate={bcvRate}
             onCreateEvent={handleCreateNewEvent}
             onConfirmOrderManually={handleManualConfirmFromOrganizer}
             onCancelOrderManually={handleManualCancelFromOrganizer}
             onExecuteReconciliation={handleRunReconciliation}
             onPreviewEventAsBuyer={handlePreviewEventFromOrganizer}
+            onRefreshAnalytics={() => {
+              fetchLiveTelemetryAnalytics().then(setAnalytics);
+            }}
           />
         )}
       </main>

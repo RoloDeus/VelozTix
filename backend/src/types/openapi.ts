@@ -13,6 +13,7 @@ export interface WebBehaviorTelemetryDto {
   copy_paste_flag: boolean;
   tab_switch_count: number;
   device_fingerprint: string;
+  ip_request_frequency_5m?: number;
 }
 
 export interface BuyerPiiDto {
@@ -62,6 +63,8 @@ export interface AiEvaluationDto {
   risk_score: number;
   profile_tag: ProfileTag;
   inference_latency_ms: number;
+  model_version?: string;
+  inference_engine?: 'ml-random-forest' | 'ts-heuristic-fallback';
 }
 
 export interface OrderAuthorizationResponseDto {

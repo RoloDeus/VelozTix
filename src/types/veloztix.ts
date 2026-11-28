@@ -71,7 +71,15 @@ export interface PagoMovilInstructions {
 
 export const COMMISSION_RATE = 0.045; // Esquema mixto VelozTix: 4.5% + $0.20 USD por entrada
 export const FLAT_FEE_PER_TICKET_USD = 0.2;
-export const BCV_RATE_BS = 45.0;
+export const BCV_RATE_BS = 55.0;
+
+export interface BcvExchangeRateInfo {
+  currency_pair: 'USD/VES';
+  rate_bs: number;
+  rounded_decimals: 2;
+  source: 'BCV_API_LIVE' | 'FALLBACK_ENV';
+  cached_until: string;
+}
 
 export interface OrderPricingBreakdown {
   subtotalUsd: number;
@@ -92,7 +100,8 @@ export interface OrderPricingBreakdown {
  */
 export function calculateVelozTixPricing(
   unitPriceUsd: number,
-  quantity: number
+  quantity: number,
+  bcvRateBs: number = BCV_RATE_BS
 ): OrderPricingBreakdown {
   const subtotal = Number((quantity * unitPriceUsd).toFixed(2));
   const comisionPorcentual = Number((subtotal * COMMISSION_RATE).toFixed(2));
@@ -101,7 +110,7 @@ export function calculateVelozTixPricing(
     (comisionPorcentual + comisionFija).toFixed(2)
   );
   const totalUsd = Number((subtotal + comisionTotalVeloztix).toFixed(2));
-  const totalBs = Number((totalUsd * BCV_RATE_BS).toFixed(2));
+  const totalBs = Math.round(totalUsd * bcvRateBs * 100) / 100;
   const netOrganizerUsd = Number((totalUsd - comisionTotalVeloztix).toFixed(2));
 
   return {
@@ -185,6 +194,7 @@ export interface BehavioralTelemetryVector {
   keystroke_dynamics: KeystrokeDynamics;
   tab_switch_count: number;
   pointer_events_count: number;
+  cursor_linearity_index: number;
   interaction_speed: number;
   device_fingerprint: string;
 }

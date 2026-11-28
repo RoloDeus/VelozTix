@@ -55,7 +55,7 @@ npm run build
 
 #### 3. Rechazo de webhooks con 401 INVALID_SIGNATURE antes de procesar
 * **Qué hace:** Envía peticiones al webhook `/api/v1/webhooks/pago-movil` sin el header `X-Signature` o con una firma HMAC alterada.
-* **Qué significa:** Protege la pasarela contra suplantación o inyección de cobros falsos: si un atacante no posee el `WEBHOOK_SECRET` privado, el servidor rechaza la petición con código **HTTP 401** sin consultar la base de datos ni emitir boletos.
+* **Qué significa:** Protege la pasarela InstaPago [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO] contra suplantación o inyección de cobros falsos: si un atacante no posee el `WEBHOOK_SECRET` privado, el servidor rechaza la petición con código **HTTP 401** sin consultar la base de datos ni emitir boletos.
 
 #### 4. Respuesta en < 15 ms en reintentos de webhook vía idempotencia (`already_processed`)
 * **Qué hace:** Dispara dos veces el mismo webhook de pago con idéntica `Idempotency-Key` y calcula el tiempo de respuesta en el segundo intento.
@@ -114,7 +114,7 @@ npm run build
 * **Qué significa:** Cumple la directiva de seguridad financiera: **jamás sobre-vender el aforo físico**. En lugar de emitir un boleto inválido, marca la orden para devolución de dinero (`REFUND_PENDING`) y alerta al administrador.
 
 #### 14. Conciliación Caso C (Revocación Inmediata): Anulación de boletos sin respaldo
-* **Qué hace:** Detecta órdenes que figuran como pagadas en el sistema pero que no aparecen en el extracto oficial de la pasarela bancaria.
+* **Qué hace:** Detecta órdenes que figuran como pagadas en el sistema pero que no aparecen en el extracto oficial de InstaPago [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO].
 * **Qué significa:** Previene fraudes por inyecciones espurias o pagos no compensados: revoca los boletos de inmediato a estado **`REVOKED`**, impidiendo el acceso al evento.
 
 #### 15. Registro automático en mock y consulta de reporte en `GET /settlements/report`

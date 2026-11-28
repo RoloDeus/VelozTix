@@ -1,5 +1,6 @@
 import {
   BCV_RATE_BS,
+  BcvExchangeRateInfo,
   BehavioralTelemetryVector,
   BuyerCheckoutForm,
   calculateVelozTixPricing,
@@ -37,6 +38,52 @@ let isBackendLive = false;
 
 export function isBackendConnected(): boolean {
   return isBackendLive;
+}
+
+let currentBcvRateInfo: BcvExchangeRateInfo = {
+  currency_pair: 'USD/VES',
+  rate_bs: BCV_RATE_BS,
+  rounded_decimals: 2,
+  source: 'FALLBACK_ENV',
+  cached_until: new Date(Date.now() + 3_600_000).toISOString(),
+};
+
+export function getCurrentBcvRate(): BcvExchangeRateInfo {
+  return { ...currentBcvRateInfo };
+}
+
+export async function fetchLiveBcvRate(): Promise<BcvExchangeRateInfo> {
+  try {
+    const res = await fetch(`${BACKEND_BASE_URL}/exchange-rate/bcv`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (!res.ok) {
+      return getCurrentBcvRate();
+    }
+    const data = (await res.json()) as Partial<BcvExchangeRateInfo>;
+    const rawRate = Number(data.rate_bs);
+    if (Number.isFinite(rawRate) && rawRate > 0) {
+      const rateBs = Math.round(rawRate * 100) / 100;
+      currentBcvRateInfo = {
+        currency_pair: 'USD/VES',
+        rate_bs: rateBs,
+        rounded_decimals: 2,
+        source: data.source === 'BCV_API_LIVE' ? 'BCV_API_LIVE' : 'FALLBACK_ENV',
+        cached_until:
+          typeof data.cached_until === 'string'
+            ? data.cached_until
+            : new Date(Date.now() + 3_600_000).toISOString(),
+      };
+      eventsStore = eventsStore.map((ev) => ({
+        ...ev,
+        priceBs: Math.round(ev.priceUsd * rateBs * 100) / 100,
+      }));
+    }
+  } catch {
+    // Fallback silencioso a la tasa local por defecto si el backend está apagado
+  }
+  return getCurrentBcvRate();
 }
 
 // ============================================================================
@@ -393,7 +440,7 @@ export function createOrganizerEvent(rawInput: CreateNewEventInput): EventItem {
   };
 
   const priceUsd = Math.max(1, Number(input.priceUsd));
-  const priceBs = Number((priceUsd * BCV_RATE_BS).toFixed(2));
+  const priceBs = Math.round(priceUsd * currentBcvRateInfo.rate_bs * 100) / 100;
   const capacity = Math.max(10, Math.round(input.totalCapacity));
   const slug = input.title
     .toLowerCase()
@@ -460,7 +507,11 @@ export async function createTicketReservation(
     throw new Error('No quedan suficientes cupos disponibles para esta cantidad.');
   }
 
-  const pricing = calculateVelozTixPricing(event.priceUsd, quantity);
+  const pricing = calculateVelozTixPricing(
+    event.priceUsd,
+    quantity,
+    currentBcvRateInfo.rate_bs
+  );
   const maskedCedulaValue = maskCedula(buyer.docPrefix, buyer.cedulaDigits);
   const maskedPhoneValue = maskPhone(buyer.phonePrefix, buyer.phoneDigits);
   const maskedEmailValue = maskEmail(buyer.email);
@@ -491,8 +542,7 @@ export async function createTicketReservation(
       keystroke_dynamics: {
         avg_flight_time_ms:
           telemetry.keystroke_dynamics?.avg_inter_key_ms || 120,
-        cursor_linearity_index:
-          telemetry.pointer_events_count > 0 ? 0.35 : 0.82,
+        cursor_linearity_index: telemetry.cursor_linearity_index,
       },
       copy_paste_flag:
         telemetry.keystroke_dynamics?.copy_paste_flag ?? false,
@@ -859,7 +909,11 @@ export function getReconciliationSummary(): ReconciliationSummary {
   });
 
   if (!pendingUnmatchedPaymentResolved) {
-    const pendingPricing = calculateVelozTixPricing(8.0, 2);
+    const pendingPricing = calculateVelozTixPricing(
+      8.0,
+      2,
+      currentBcvRateInfo.rate_bs
+    );
     rows.unshift({
       id: 'rec-pending-pm',
       orderId: 'VT-84877',
@@ -952,7 +1006,11 @@ export async function runCommercialReconciliation(): Promise<ReconciliationSumma
       'evt-cyberfest-26',
       2
     );
-    const healedPricing = calculateVelozTixPricing(8.0, 2);
+    const healedPricing = calculateVelozTixPricing(
+      8.0,
+      2,
+      currentBcvRateInfo.rate_bs
+    );
     const healedOrder: TicketOrder = {
       id: 'VT-84877',
       eventId: 'evt-cyberfest-26',
@@ -1025,6 +1083,44 @@ export interface AudienceAnalyticsSummary {
   blockedBotsCount: number;
   protectedTicketsCount: number;
   totalTicketsSold: number;
+  totalTelemetrySessions?: number;
+  avgRiskScore?: number;
+  avgInferenceLatencyMs?: number;
+  telemetrySource?: 'BACKEND_LIVE' | 'MOCK_FALLBACK';
+}
+
+interface BackendTelemetryAnalyticsDto {
+  total_sessions: number;
+  approved_count: number;
+  rejected_bots_count: number;
+  profile_distribution: {
+    FAN_DECIDIDO: number;
+    COMPRADOR_INDECISO: number;
+    RIESGO_MODERADO: number;
+  };
+  avg_risk_score: number;
+  avg_inference_latency_ms: number;
+}
+
+let liveTelemetryAnalytics: BackendTelemetryAnalyticsDto | null = null;
+
+export async function fetchLiveTelemetryAnalytics(): Promise<AudienceAnalyticsSummary> {
+  try {
+    const res = await fetch(`${BACKEND_BASE_URL}/analytics/telemetry`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+    if (res.ok) {
+      liveTelemetryAnalytics =
+        (await res.json()) as BackendTelemetryAnalyticsDto;
+      isBackendLive = true;
+    } else {
+      liveTelemetryAnalytics = null;
+    }
+  } catch {
+    liveTelemetryAnalytics = null;
+  }
+  return getAudienceAnalytics();
 }
 
 export function getAudienceAnalytics(): AudienceAnalyticsSummary {
@@ -1039,8 +1135,22 @@ export function getAudienceAnalytics(): AudienceAnalyticsSummary {
     32 + paidOrders.filter((o) => o.buyerProfileInternal === 'indeciso').length;
   const totalProfiled = Math.max(1, directFansOrders + indecisiveOrders);
 
-  const directFansPct = Math.round((directFansOrders / totalProfiled) * 100);
-  const indecisiveBuyersPct = 100 - directFansPct;
+  let directFansPct = Math.round((directFansOrders / totalProfiled) * 100);
+  let indecisiveBuyersPct = 100 - directFansPct;
+  let effectiveBlockedBots = blockedBotsCount;
+
+  if (liveTelemetryAnalytics && liveTelemetryAnalytics.total_sessions > 0) {
+    const fans =
+      liveTelemetryAnalytics.profile_distribution?.FAN_DECIDIDO ?? 0;
+    const indecisive =
+      liveTelemetryAnalytics.profile_distribution?.COMPRADOR_INDECISO ?? 0;
+    if (fans + indecisive > 0) {
+      directFansPct = Math.round((fans / (fans + indecisive)) * 100);
+      indecisiveBuyersPct = 100 - directFansPct;
+    }
+    effectiveBlockedBots = liveTelemetryAnalytics.rejected_bots_count;
+  }
+
   const conversionRatePct = Number(
     Math.min(48.5, ((totalTicketsSold / Math.max(1, totalViews)) * 100)).toFixed(1)
   );
@@ -1050,8 +1160,16 @@ export function getAudienceAnalytics(): AudienceAnalyticsSummary {
     conversionRatePct,
     directFansPct,
     indecisiveBuyersPct,
-    blockedBotsCount,
-    protectedTicketsCount: blockedBotsCount * 4,
+    blockedBotsCount: effectiveBlockedBots,
+    protectedTicketsCount: effectiveBlockedBots * 4,
     totalTicketsSold,
+    ...(liveTelemetryAnalytics
+      ? {
+          totalTelemetrySessions: liveTelemetryAnalytics.total_sessions,
+          avgRiskScore: liveTelemetryAnalytics.avg_risk_score,
+          avgInferenceLatencyMs: liveTelemetryAnalytics.avg_inference_latency_ms,
+          telemetrySource: 'BACKEND_LIVE' as const,
+        }
+      : { telemetrySource: 'MOCK_FALLBACK' as const }),
   };
 }

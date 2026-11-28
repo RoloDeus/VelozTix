@@ -1,3 +1,6 @@
+/**
+ * Simulador de reporte externo de liquidación — InstaPago [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO].
+ */
 export interface ExternalSettlementRecord {
   order_id: string;
   merchant_id?: string;

@@ -12,6 +12,13 @@ export class TelemetryRepository {
     return mapRow<TelemetrySession>(stmt.get(sessionId));
   }
 
+  findAll(): TelemetrySession[] {
+    const stmt = this.db.prepare(
+      'SELECT * FROM TELEMETRY_SESSIONS ORDER BY evaluated_at DESC'
+    );
+    return stmt.all() as unknown as TelemetrySession[];
+  }
+
   insert(session: TelemetrySession): void {
     const stmt = this.db.prepare(`
       INSERT INTO TELEMETRY_SESSIONS (

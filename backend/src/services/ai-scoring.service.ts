@@ -1,14 +1,124 @@
 import { ProfileTag, Verdict } from '../types/domain.js';
 import { AiEvaluationDto, WebBehaviorTelemetryDto } from '../types/openapi.js';
 
+export interface AiEvaluationContext {
+  customerHash?: string;
+  ipRequestFrequency5m?: number;
+}
+
 export interface IBehaviorAiEngine {
-  evaluate(telemetry: WebBehaviorTelemetryDto): Promise<AiEvaluationDto>;
+  evaluate(
+    telemetry: WebBehaviorTelemetryDto,
+    context?: AiEvaluationContext
+  ): Promise<AiEvaluationDto>;
+}
+
+export interface BehaviorAiServiceOptions {
+  aiServiceUrl?: string;
+  aiTimeoutMs?: number;
+  aiInternalToken?: string;
 }
 
 export class BehaviorAiService implements IBehaviorAiEngine {
-  async evaluate(telemetry: WebBehaviorTelemetryDto): Promise<AiEvaluationDto> {
+  private readonly aiServiceUrl: string;
+  private readonly aiTimeoutMs: number;
+  private readonly aiInternalToken: string;
+  private circuitOpenUntilMs = 0;
+  private readonly circuitCooldownMs = 15_000;
+
+  constructor(options: BehaviorAiServiceOptions = {}) {
+    this.aiServiceUrl = (
+      options.aiServiceUrl ||
+      process.env.AI_SERVICE_URL ||
+      'http://127.0.0.1:8001'
+    ).replace(/\/+$/, '');
+    this.aiTimeoutMs = options.aiTimeoutMs ?? (Number(process.env.AI_TIMEOUT_MS) || 60);
+    this.aiInternalToken =
+      options.aiInternalToken ||
+      process.env.AI_INTERNAL_TOKEN ||
+      'vt_internal_ai_token_ucab_2026';
+  }
+
+  async evaluate(
+    telemetry: WebBehaviorTelemetryDto,
+    context?: AiEvaluationContext
+  ): Promise<AiEvaluationDto> {
     const startTime = performance.now();
 
+    if (Date.now() >= this.circuitOpenUntilMs && this.aiServiceUrl) {
+      const mlResult = await this.tryRemoteMlInference(telemetry, context, startTime);
+      if (mlResult) {
+        return mlResult;
+      }
+    }
+
+    return this.evaluateWithTsHeuristicFallback(telemetry, startTime);
+  }
+
+  private async tryRemoteMlInference(
+    telemetry: WebBehaviorTelemetryDto,
+    context: AiEvaluationContext | undefined,
+    startTime: number
+  ): Promise<AiEvaluationDto | null> {
+    try {
+      const payload = {
+        customer_hash: context?.customerHash || 'chash_anonymous',
+        dwell_time: telemetry.dwell_time,
+        scroll_depth: telemetry.scroll_depth,
+        checkout_fill_time_ms: telemetry.checkout_fill_time_ms,
+        avg_flight_time_ms: telemetry.keystroke_dynamics?.avg_flight_time_ms ?? 120,
+        cursor_linearity_index:
+          telemetry.keystroke_dynamics?.cursor_linearity_index ?? 0.3,
+        copy_paste_flag: Boolean(telemetry.copy_paste_flag),
+        tab_switch_count: telemetry.tab_switch_count,
+        ip_request_frequency_5m:
+          context?.ipRequestFrequency5m ?? telemetry.ip_request_frequency_5m ?? 1,
+      };
+
+      const res = await fetch(`${this.aiServiceUrl}/internal/v1/evaluate`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Internal-Service-Token': this.aiInternalToken,
+        },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(this.aiTimeoutMs),
+      });
+
+      if (!res.ok) {
+        this.circuitOpenUntilMs = Date.now() + this.circuitCooldownMs;
+        return null;
+      }
+
+      const data = (await res.json()) as Partial<AiEvaluationDto>;
+      if (
+        (data.verdict !== 'APPROVE' && data.verdict !== 'REJECT_BOT') ||
+        typeof data.risk_score !== 'number' ||
+        !data.profile_tag
+      ) {
+        this.circuitOpenUntilMs = Date.now() + this.circuitCooldownMs;
+        return null;
+      }
+
+      const elapsedMs = Math.max(1, Math.round(performance.now() - startTime));
+      return {
+        verdict: data.verdict,
+        risk_score: data.risk_score,
+        profile_tag: data.profile_tag,
+        inference_latency_ms: data.inference_latency_ms ?? elapsedMs,
+        model_version: data.model_version || '1.0.0',
+        inference_engine: 'ml-random-forest',
+      };
+    } catch {
+      this.circuitOpenUntilMs = Date.now() + this.circuitCooldownMs;
+      return null;
+    }
+  }
+
+  private evaluateWithTsHeuristicFallback(
+    telemetry: WebBehaviorTelemetryDto,
+    startTime: number
+  ): AiEvaluationDto {
     const {
       dwell_time,
       scroll_depth,
@@ -59,6 +169,8 @@ export class BehaviorAiService implements IBehaviorAiEngine {
       risk_score: isBot ? Math.max(0.92, normalizedScore) : normalizedScore,
       profile_tag: profileTag,
       inference_latency_ms: elapsedMs,
+      model_version: 'heuristic-v1',
+      inference_engine: 'ts-heuristic-fallback',
     };
   }
 }

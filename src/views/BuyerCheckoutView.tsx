@@ -9,6 +9,8 @@ import {
   Sparkles,
 } from 'lucide-react';
 import {
+  BCV_RATE_BS,
+  BcvExchangeRateInfo,
   BuyerCheckoutForm,
   calculateVelozTixPricing,
   EventItem,
@@ -36,6 +38,7 @@ interface BuyerCheckoutViewProps {
   onGenerateOrder: () => void;
   isSubmitting: boolean;
   errorMessage: string | null;
+  bcvRate?: BcvExchangeRateInfo;
 }
 
 export const BuyerCheckoutView: React.FC<BuyerCheckoutViewProps> = ({
@@ -50,12 +53,14 @@ export const BuyerCheckoutView: React.FC<BuyerCheckoutViewProps> = ({
   onGenerateOrder,
   isSubmitting,
   errorMessage,
+  bcvRate,
 }) => {
   const [localValidationError, setLocalValidationError] = useState<
     string | null
   >(null);
 
-  const pricing = calculateVelozTixPricing(event.priceUsd, quantity);
+  const activeRateBs = bcvRate?.rate_bs ?? BCV_RATE_BS;
+  const pricing = calculateVelozTixPricing(event.priceUsd, quantity, activeRateBs);
   const subtotalUsd = pricing.subtotalUsd;
   const serviceFeeUsd = pricing.totalCommissionUsd;
   const totalUsd = pricing.totalUsd;
@@ -458,6 +463,14 @@ export const BuyerCheckoutView: React.FC<BuyerCheckoutViewProps> = ({
                         minimumFractionDigits: 2,
                         maximumFractionDigits: 2,
                       })}
+                    </span>
+                    <span className="block text-[11px] text-zinc-500">
+                      Tasa oficial BCV: Bs.{' '}
+                      {activeRateBs.toLocaleString('es-VE', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}{' '}
+                      / USD
                     </span>
                   </div>
                 </div>

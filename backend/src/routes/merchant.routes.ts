@@ -5,6 +5,8 @@ import { AuditRepository } from '../db/repositories/audit.repository.js';
 import { InMemoryRedisService } from '../services/redis-simulator.service.js';
 import { ReconciliationService } from '../services/reconciliation.service.js';
 import { ExternalSettlementMockService } from '../services/external-settlement-mock.service.js';
+import { TelemetryRepository } from '../db/repositories/telemetry.repository.js';
+import { IBcvRateService } from '../services/bcv-rate.service.js';
 
 export function createMerchantRouter(
   eventRepo: EventRepository,
@@ -12,7 +14,9 @@ export function createMerchantRouter(
   auditRepo: AuditRepository,
   redis: InMemoryRedisService,
   reconciliationService: ReconciliationService,
-  externalMockService: ExternalSettlementMockService
+  externalMockService: ExternalSettlementMockService,
+  telemetryRepo?: TelemetryRepository,
+  bcvRateService?: IBcvRateService
 ): Router {
   const router = Router();
 
@@ -45,14 +49,14 @@ export function createMerchantRouter(
     }
   });
 
-  // GET /api/v1/settlements/report - Reporte mock del proveedor externo
+  // GET /api/v1/settlements/report - Reporte mock de InstaPago [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]
   router.get('/settlements/report', (req: Request, res: Response) => {
     const merchantId = (req.query.merchant_id as string) || undefined;
     res.json(externalMockService.getReport(merchantId));
   });
 
   // POST /api/v1/settlements/reconcile - Worker de Conciliación
-  // Realiza el cruce entre órdenes locales y el reporte externo (Casos A, B y C)
+  // Realiza el cruce entre órdenes locales y el reporte de InstaPago [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO] (Casos A, B y C)
   router.post(
     '/settlements/reconcile',
     (req: Request, res: Response, next: NextFunction) => {
@@ -125,6 +129,72 @@ export function createMerchantRouter(
     try {
       const logs = auditRepo.findAll();
       res.json(logs);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // GET /api/v1/analytics/telemetry - Analítica agregada de telemetría IA para VelozTix Pro
+  router.get('/analytics/telemetry', (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const sessions = telemetryRepo ? telemetryRepo.findAll() : [];
+      const total = sessions.length;
+      const approved = sessions.filter((s) => s.verdict === 'APPROVE').length;
+      const rejectedBots = sessions.filter((s) => s.verdict === 'REJECT_BOT').length;
+
+      const profileDistribution = {
+        FAN_DECIDIDO: sessions.filter((s) => s.profile_tag === 'FAN_DECIDIDO').length,
+        COMPRADOR_INDECISO: sessions.filter((s) => s.profile_tag === 'COMPRADOR_INDECISO').length,
+        RIESGO_MODERADO: sessions.filter((s) => s.profile_tag === 'RIESGO_MODERADO').length,
+      };
+
+      const avgRiskScore =
+        total > 0
+          ? Number((sessions.reduce((acc, s) => acc + s.risk_score, 0) / total).toFixed(4))
+          : 0;
+      const avgInferenceLatencyMs =
+        total > 0
+          ? Number(
+              (sessions.reduce((acc, s) => acc + s.inference_latency_ms, 0) / total).toFixed(2)
+            )
+          : 0;
+
+      res.json({
+        total_sessions: total,
+        approved_count: approved,
+        rejected_bots_count: rejectedBots,
+        profile_distribution: profileDistribution,
+        avg_risk_score: avgRiskScore,
+        avg_inference_latency_ms: avgInferenceLatencyMs,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // GET /api/v1/exchange-rate/bcv - Tasa oficial BCV USD/VES redondeada a 2 decimales
+  router.get('/exchange-rate/bcv', async (_req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (!bcvRateService) {
+        const now = new Date();
+        res.json({
+          currency_pair: 'USD/VES',
+          rate_bs: 55.0,
+          rounded_decimals: 2,
+          source: 'FALLBACK_ENV',
+          cached_until: new Date(now.getTime() + 3_600_000).toISOString(),
+        });
+        return;
+      }
+
+      const rate = await bcvRateService.getRate();
+      res.json({
+        currency_pair: rate.currency_pair,
+        rate_bs: rate.rate_bs,
+        rounded_decimals: rate.rounded_decimals,
+        source: rate.source,
+        cached_until: rate.cached_until,
+      });
     } catch (err) {
       next(err);
     }

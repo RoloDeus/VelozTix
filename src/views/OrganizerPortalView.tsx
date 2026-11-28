@@ -22,6 +22,8 @@ import {
   XCircle,
 } from 'lucide-react';
 import {
+  BCV_RATE_BS,
+  BcvExchangeRateInfo,
   CreateNewEventInput,
   EventCategory,
   EventItem,
@@ -55,11 +57,13 @@ interface OrganizerPortalViewProps {
   orders: TicketOrder[];
   reconciliation: ReconciliationSummary;
   analytics: AudienceAnalyticsSummary;
+  bcvRate?: BcvExchangeRateInfo;
   onCreateEvent: (input: CreateNewEventInput) => void;
   onConfirmOrderManually: (orderId: string) => void;
   onCancelOrderManually: (orderId: string) => void;
   onExecuteReconciliation: () => Promise<void>;
   onPreviewEventAsBuyer: (event: EventItem) => void;
+  onRefreshAnalytics?: () => void;
 }
 
 interface NewEventDraftState {
@@ -79,12 +83,15 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
   orders,
   reconciliation,
   analytics,
+  bcvRate,
   onCreateEvent,
   onConfirmOrderManually,
   onCancelOrderManually,
   onExecuteReconciliation,
   onPreviewEventAsBuyer,
+  onRefreshAnalytics,
 }) => {
+  const activeRateBs = bcvRate?.rate_bs ?? BCV_RATE_BS;
   const [activeTab, setActiveTab] = useState<OrganizerTab>('events');
   const [orderFilter, setOrderFilter] = useState<'all' | OrderCommercialStatus>(
     'all'
@@ -350,7 +357,10 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
 
         <button
           type="button"
-          onClick={() => setActiveTab('analytics')}
+          onClick={() => {
+            setActiveTab('analytics');
+            onRefreshAnalytics?.();
+          }}
           className={`flex items-center gap-2 whitespace-nowrap rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
             activeTab === 'analytics'
               ? 'bg-gradient-to-r from-violet-600 to-emerald-500 text-white shadow-sm'
@@ -687,6 +697,14 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
                 Comisión Total VelozTix ($
                 {reconciliation.veloztixTotalCommissionUsd.toFixed(2)})
               </p>
+              <p className="mt-1 text-[11px] text-emerald-300/80">
+                Tasa oficial BCV: Bs.{' '}
+                {activeRateBs.toLocaleString('es-VE', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}{' '}
+                / USD
+              </p>
             </div>
           </div>
 
@@ -848,9 +866,20 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
                 </p>
               </div>
             </div>
-            <span className="rounded-xl border border-emerald-500/30 bg-emerald-500/15 px-3.5 py-1.5 text-xs font-bold text-emerald-300">
-              Plan Pro Habilitado
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="rounded-xl border border-zinc-700 bg-zinc-900/90 px-3 py-1.5 text-xs font-semibold text-zinc-300">
+                {analytics.telemetrySource === 'BACKEND_LIVE'
+                  ? `Telemetría IA en vivo${
+                      (analytics.totalTelemetrySessions ?? 0) > 0
+                        ? ` · ${analytics.totalTelemetrySessions} sesiones · ${analytics.avgInferenceLatencyMs} ms prom.`
+                        : ''
+                    }`
+                  : 'Modo Demo Local'}
+              </span>
+              <span className="rounded-xl border border-emerald-500/30 bg-emerald-500/15 px-3.5 py-1.5 text-xs font-bold text-emerald-300">
+                Plan Pro Habilitado
+              </span>
+            </div>
           </div>
 
           {/* 4 Tarjetas Comerciales Simples y Claras */}

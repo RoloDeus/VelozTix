@@ -7,13 +7,14 @@ import {
   Copy,
   XCircle,
 } from 'lucide-react';
-import { TicketOrder } from '../types/veloztix';
+import { BCV_RATE_BS, BcvExchangeRateInfo, TicketOrder } from '../types/veloztix';
 
 interface PaymentQRViewProps {
   order: TicketOrder;
   onConfirmPayment: () => void;
   onCancelOrExpire: () => void;
   isProcessing: boolean;
+  bcvRate?: BcvExchangeRateInfo;
 }
 
 export const PaymentQRView: React.FC<PaymentQRViewProps> = ({
@@ -21,7 +22,9 @@ export const PaymentQRView: React.FC<PaymentQRViewProps> = ({
   onConfirmPayment,
   onCancelOrExpire,
   isProcessing,
+  bcvRate,
 }) => {
+  const activeRateBs = bcvRate?.rate_bs ?? BCV_RATE_BS;
   const [remainingSec, setRemainingSec] = useState<number>(() => {
     const diff = Math.floor(
       (new Date(order.pagoMovil.expiresAtIso).getTime() - Date.now()) / 1000
@@ -108,7 +111,13 @@ export const PaymentQRView: React.FC<PaymentQRViewProps> = ({
                 })}
               </span>
               <span className="text-xs text-zinc-400">
-                Equivalente a ${order.totalUsd.toFixed(2)} USD
+                Equivalente a ${order.totalUsd.toFixed(2)} USD · Tasa oficial BCV:
+                Bs.{' '}
+                {activeRateBs.toLocaleString('es-VE', {
+                  minimumFractionDigits: 2,
+                  maximumFractionDigits: 2,
+                })}{' '}
+                / USD
               </span>
               <span className="mt-1 text-[11px] text-zinc-500">
                 Entradas: ${order.subtotalTicketsUsd.toFixed(2)} + Tarifa de

@@ -3,6 +3,7 @@ import { IClock } from './clock.js';
 import { InMemoryRedisService } from './redis-simulator.service.js';
 import { PrivacyCryptoService } from './privacy-crypto.service.js';
 import { IBehaviorAiEngine } from './ai-scoring.service.js';
+import { IBcvRateService } from './bcv-rate.service.js';
 import { IIsoSwitchGateway } from './iso8583-switch.service.js';
 import { OrderRepository } from '../db/repositories/order.repository.js';
 import { EventRepository } from '../db/repositories/event.repository.js';
@@ -32,7 +33,7 @@ export class OrderService {
     private telemetryRepo: TelemetryRepository,
     private ticketRepo: TicketRepository,
     private auditRepo: AuditRepository,
-    private bcvExchangeRate: number
+    private bcvRateService: IBcvRateService
   ) {
     // Register auto-expire callback from Redis
     this.redis.onReservationExpired((orderId) => {
@@ -104,9 +105,9 @@ export class OrderService {
       };
     }
 
-    // Validar integridad de precios contra la tabla EVENTS en SQLite
+    // Validar integridad de precios contra la tabla EVENTS en SQLite (tolerancia ±0.02 Bs por redondeo)
     for (const item of dto.items) {
-      if (Math.abs(item.unit_price_bs - event.ticket_price_bs) > 0.05) {
+      if (Math.abs(item.unit_price_bs - event.ticket_price_bs) > 0.02) {
         return {
           success: false,
           status: 400,
@@ -116,16 +117,20 @@ export class OrderService {
       }
     }
 
-    // Cálculo oficial basado exclusivamente en el precio verificado de SQLite
-    const grossAmountBs = Number((totalQty * event.ticket_price_bs).toFixed(2));
+    // Obtener tasa BCV oficial vigente (redondeada a 2 decimales, caché 1h o fallback seguro)
+    const bcvRateInfo = await this.bcvRateService.getRate();
+    const bcvRate = bcvRateInfo.rate_bs;
+
+    // Cálculo oficial basado exclusivamente en el precio verificado de SQLite (2 decimales)
+    const grossAmountBs = Math.round(totalQty * event.ticket_price_bs * 100) / 100;
 
     // Fee calculation: [gross * 0.045] + [0.20 * bcv_rate]
     const commissionPct = merchant.commission_pct || 0.045;
     const fixedFeeUsd = merchant.fixed_fee_usd || 0.2;
-    const feeAmountBs = Number(
-      (grossAmountBs * commissionPct + fixedFeeUsd * this.bcvExchangeRate).toFixed(2)
-    );
-    const netAmountBs = Number((grossAmountBs - feeAmountBs).toFixed(2));
+    const pctFeeBs = Math.round(grossAmountBs * commissionPct * 100) / 100;
+    const fixedFeeBs = Math.round(fixedFeeUsd * bcvRate * 100) / 100;
+    const feeAmountBs = Math.round((pctFeeBs + fixedFeeBs) * 100) / 100;
+    const netAmountBs = Math.round((grossAmountBs - feeAmountBs) * 100) / 100;
 
     // 3. Vault & PII protection (AES-256-GCM + Customer Hash)
     const customerHash = this.cryptoService.generateCustomerHash(dto.buyer_pii);
@@ -147,7 +152,10 @@ export class OrderService {
 
     // 4. AI Telemetry Evaluation (< 80 ms)
     const sessionId = `ses_${crypto.randomUUID()}`;
-    const aiEval = await this.aiEngine.evaluate(dto.telemetry);
+    const aiEval = await this.aiEngine.evaluate(dto.telemetry, {
+      customerHash,
+      ipRequestFrequency5m: dto.telemetry.ip_request_frequency_5m ?? 1,
+    });
 
     this.telemetryRepo.insert({
       session_id: sessionId,
@@ -259,7 +267,7 @@ export class OrderService {
       status: 'AUTHORIZED',
       ticket_tier_id: dto.items[0]?.ticket_tier_id || 'general',
       quantity: totalQty,
-      bcv_exchange_rate: this.bcvExchangeRate,
+      bcv_exchange_rate: bcvRate,
       gross_amount_bs: grossAmountBs,
       fee_amount_bs: feeAmountBs,
       net_amount_bs: netAmountBs,
