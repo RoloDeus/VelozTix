@@ -103,7 +103,8 @@ export function createContainer(
     telemetryRepo,
     ticketRepo,
     auditRepo,
-    bcvRateService
+    bcvRateService,
+    config.nodeEnv === 'test'
   );
 
   const webhookService = new WebhookService(

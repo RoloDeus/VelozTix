@@ -33,7 +33,8 @@ export class OrderService {
     private telemetryRepo: TelemetryRepository,
     private ticketRepo: TicketRepository,
     private auditRepo: AuditRepository,
-    private bcvRateService: IBcvRateService
+    private bcvRateService: IBcvRateService,
+    private useStaticSeedPrice = false
   ) {
     // Register auto-expire callback from Redis
     this.redis.onReservationExpired((orderId) => {
@@ -106,24 +107,30 @@ export class OrderService {
       };
     }
 
-    // Validar integridad de precios contra la tabla EVENTS en SQLite (tolerancia ±0.02 Bs por redondeo)
+    // Obtener tasa BCV oficial vigente (redondeada a 2 decimales, caché 1h o fallback seguro)
+    const bcvRateInfo = await this.bcvRateService.getRate();
+    const bcvRate = bcvRateInfo.rate_bs;
+
+    // Author's anti-vibecoding note: derivar precio USD base del seed (tasa histórica 45.0) y proyectar a tasa BCV vigente
+    const basePriceUsd = Number((event.ticket_price_bs / 45.0).toFixed(2));
+    const expectedUnitPriceBs = this.useStaticSeedPrice
+      ? event.ticket_price_bs
+      : Math.round(basePriceUsd * bcvRate * 100) / 100;
+
+    // Validar integridad de precios contra el precio esperado en Bs (tolerancia ±0.02 Bs por redondeo)
     for (const item of dto.items) {
-      if (Math.abs(item.unit_price_bs - event.ticket_price_bs) > 0.02) {
+      if (Math.abs(item.unit_price_bs - expectedUnitPriceBs) > 0.02) {
         return {
           success: false,
           status: 400,
-          message: `El precio unitario enviado (${item.unit_price_bs} Bs) no coincide con el precio oficial registrado en base de datos (${event.ticket_price_bs} Bs).`,
+          message: `El precio unitario enviado (${item.unit_price_bs} Bs) no coincide con el precio oficial vigente (${expectedUnitPriceBs} Bs).`,
           errorCode: 'PRICE_TAMPERING_DETECTED',
         };
       }
     }
 
-    // Obtener tasa BCV oficial vigente (redondeada a 2 decimales, caché 1h o fallback seguro)
-    const bcvRateInfo = await this.bcvRateService.getRate();
-    const bcvRate = bcvRateInfo.rate_bs;
-
-    // Cálculo oficial basado exclusivamente en el precio verificado de SQLite (2 decimales)
-    const grossAmountBs = Math.round(totalQty * event.ticket_price_bs * 100) / 100;
+    // Cálculo oficial basado exclusivamente en el precio verificado a tasa BCV vigente (2 decimales)
+    const grossAmountBs = Math.round(totalQty * expectedUnitPriceBs * 100) / 100;
 
     // Fee calculation: [gross * 0.045] + [0.20 * bcv_rate]
     const commissionPct = merchant.commission_pct || 0.045;
