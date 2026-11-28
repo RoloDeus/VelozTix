@@ -115,6 +115,20 @@ CREATE TABLE IF NOT EXISTS SETTLEMENT_REPORTS (
   executed_at TEXT NOT NULL
 );
 
+-- Persistencia analítica anonimizada de salidas reales del motor de IA (Zero PII - SUDEBAN 641.10 y 001-21)
+CREATE TABLE IF NOT EXISTS AI_TELEMETRY_EVENTS (
+  eval_id TEXT PRIMARY KEY,
+  session_id TEXT NOT NULL REFERENCES TELEMETRY_SESSIONS(session_id),
+  customer_hash TEXT NOT NULL,
+  event_id TEXT NOT NULL REFERENCES EVENTS(event_id),
+  requested_quantity INTEGER NOT NULL DEFAULT 1,
+  risk_score REAL NOT NULL,
+  verdict TEXT NOT NULL CHECK (verdict IN ('APPROVE', 'REJECT_BOT')),
+  profile_tag TEXT NOT NULL CHECK (profile_tag IN ('Comprador Humano Decidido', 'Comprador Indeciso', 'Bot / Scalper')),
+  inference_latency_ms INTEGER NOT NULL,
+  evaluated_at TEXT NOT NULL
+);
+
 -- Immutability triggers for AUDIT_LEDGER
 CREATE TRIGGER IF NOT EXISTS trg_audit_ledger_no_update
 BEFORE UPDATE ON AUDIT_LEDGER
@@ -134,4 +148,5 @@ CREATE INDEX IF NOT EXISTS idx_orders_status ON ORDERS(status);
 CREATE INDEX IF NOT EXISTS idx_orders_rrn ON ORDERS(de37_rrn);
 CREATE INDEX IF NOT EXISTS idx_tickets_order ON TICKETS(order_id);
 CREATE INDEX IF NOT EXISTS idx_audit_order ON AUDIT_LEDGER(order_id);
+CREATE INDEX IF NOT EXISTS idx_ai_telemetry_evaluated ON AI_TELEMETRY_EVENTS(evaluated_at);
 `;

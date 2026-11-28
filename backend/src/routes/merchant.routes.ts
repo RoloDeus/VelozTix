@@ -5,6 +5,7 @@ import { AuditRepository } from '../db/repositories/audit.repository.js';
 import { InMemoryRedisService } from '../services/redis-simulator.service.js';
 import { ReconciliationService } from '../services/reconciliation.service.js';
 import { ExternalSettlementMockService } from '../services/external-settlement-mock.service.js';
+import { AnalyticsService } from '../services/analytics.service.js';
 import { TelemetryRepository } from '../db/repositories/telemetry.repository.js';
 import { IBcvRateService } from '../services/bcv-rate.service.js';
 import { VaultRepository } from '../db/repositories/vault.repository.js';
@@ -16,6 +17,7 @@ export interface MerchantRouterExtraDeps {
   ticketRepo?: TicketRepository;
   apiKey?: string;
   bearerToken?: string;
+  analyticsService?: AnalyticsService;
 }
 
 export function createMerchantRouter(
@@ -30,6 +32,7 @@ export function createMerchantRouter(
   extra?: MerchantRouterExtraDeps
 ): Router {
   const router = Router();
+  const analyticsService = extra?.analyticsService;
 
   // GET /api/v1/events - Lista de eventos con stock disponible en vivo desde Redis
   router.get('/events', (req: Request, res: Response, next: NextFunction) => {
@@ -337,6 +340,38 @@ export function createMerchantRouter(
     }
   });
 
+  // GET /api/v1/analytics/merchant-insights - Salidas agregadas reales del motor de IA (VelozTix Pro, Zero PII)
+  router.get(
+    '/analytics/merchant-insights',
+    (_req: Request, res: Response, next: NextFunction) => {
+      try {
+        if (!analyticsService) {
+          res.status(503).json({
+            error_code: 'ANALYTICS_UNAVAILABLE',
+            message: 'El servicio de analítica VelozTix Pro no está inicializado.',
+          });
+          return;
+        }
+        const insights = analyticsService.getMerchantInsights();
+        res.status(200).json(insights);
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // POST /api/v1/analytics/event-view - Registro ligero de visitas reales al evento (sin PII)
+  router.post(
+    '/analytics/event-view',
+    (_req: Request, res: Response, next: NextFunction) => {
+      try {
+        const views = analyticsService ? analyticsService.recordEventView() : 0;
+        res.status(200).json({ total_event_views: views });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
   // GET /api/v1/analytics/telemetry - Analítica agregada de telemetría IA para VelozTix Pro
   router.get('/analytics/telemetry', (req: Request, res: Response, next: NextFunction) => {
     try {

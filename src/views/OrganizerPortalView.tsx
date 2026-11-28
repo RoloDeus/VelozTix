@@ -70,7 +70,7 @@ interface OrganizerPortalViewProps {
   onCancelOrderManually: (orderId: string) => void;
   onExecuteReconciliation: () => Promise<void>;
   onPreviewEventAsBuyer: (event: EventItem) => void;
-  onRefreshAnalytics?: () => void;
+  onRefreshAnalytics?: () => void | Promise<void>;
 }
 
 interface NewEventDraftState {
@@ -446,6 +446,7 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
           type="button"
           onClick={() => {
             setActiveTab('analytics');
+            void onRefreshAnalytics?.();
             onRefreshAnalytics?.();
           }}
           className={`flex items-center gap-2 whitespace-nowrap rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
@@ -973,6 +974,22 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
+              <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/30 bg-emerald-500/15 px-3.5 py-1.5 text-xs font-bold text-emerald-300">
+                <span className="h-2 w-2 rounded-full bg-emerald-400" />
+                {analytics.isLiveBackend
+                  ? 'Motor IA Conectado en Vivo'
+                  : 'Plan Pro Habilitado (Modo Local)'}
+              </span>
+              {onRefreshAnalytics && (
+                <button
+                  type="button"
+                  onClick={() => void onRefreshAnalytics()}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-900 px-3 py-1.5 text-xs font-semibold text-zinc-200 transition hover:border-violet-500/50 hover:text-white"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Actualizar</span>
+                </button>
+              )}
               <span className="rounded-xl border border-zinc-700 bg-zinc-900/90 px-3 py-1.5 text-xs font-semibold text-zinc-300">
                 {analytics.telemetrySource === 'BACKEND_LIVE'
                   ? (analytics.totalTelemetrySessions ?? 0) > 0
@@ -986,18 +1003,18 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
             </div>
           </div>
 
-          {/* 4 Tarjetas Comerciales Simples y Claras */}
+          {/* 4 Tarjetas Comerciales Conectadas a Salidas Reales de IA */}
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-3xl border border-zinc-800 bg-zinc-900/90 p-5">
               <div className="flex items-center justify-between text-xs font-semibold text-zinc-400">
-                <span>Visitas al evento</span>
+                <span>Visitas y sesiones evaluadas</span>
                 <Eye className="h-4 w-4 text-violet-400" />
               </div>
               <p className="mt-3 text-3xl font-extrabold text-white">
                 {analytics.totalViews.toLocaleString('es-VE')}
               </p>
               <p className="mt-1 text-xs text-emerald-400">
-                82% desde historias de Instagram
+                {analytics.evaluatedSessionsCount} sesiones analizadas por IA
               </p>
               <p className="mt-1 text-[11px] text-zinc-500">
                 (Métrica de catálogo / proyección B2B)
@@ -1006,14 +1023,14 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
 
             <div className="rounded-3xl border border-zinc-800 bg-zinc-900/90 p-5">
               <div className="flex items-center justify-between text-xs font-semibold text-zinc-400">
-                <span>Tasa de conversión de compra</span>
+                <span>Tasa de conversión real</span>
                 <TrendingUp className="h-4 w-4 text-emerald-400" />
               </div>
               <p className="mt-3 text-3xl font-extrabold text-emerald-400">
                 {analytics.conversionRatePct}%
               </p>
               <p className="mt-1 text-xs text-zinc-400">
-                {analytics.totalTicketsSold} entradas vendidas en total
+                {analytics.totalTicketsSold} entradas vendidas confirmadas
               </p>
               <p className="mt-1 text-[11px] text-zinc-500">
                 (Métrica de catálogo / proyección B2B)
@@ -1076,15 +1093,15 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
                 ¿Cómo compran tus asistentes?
               </h3>
               <p className="mt-1 text-xs text-zinc-400">
-                Inteligencia comercial de VelozTix Pro para ayudarte a vender
-                todo tu aforo más rápido.
+                Clasificación conductual anonimizada de VelozTix Pro para
+                ayudarte a vender todo tu aforo más rápido.
               </p>
 
               <div className="mt-6 space-y-5">
                 <div>
                   <div className="flex justify-between text-sm">
                     <span className="font-semibold text-white">
-                      Fans directos (compran en menos de 1 minuto)
+                      Comprador Humano Decidido ({analytics.directFansCount})
                     </span>
                     <span className="font-bold text-emerald-400">
                       {analytics.directFansPct}%
@@ -1092,7 +1109,7 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
                   </div>
                   <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-zinc-800">
                     <div
-                      className="h-full rounded-full bg-emerald-400"
+                      className="h-full rounded-full bg-emerald-400 transition-all duration-500"
                       style={{ width: `${analytics.directFansPct}%` }}
                     />
                   </div>
@@ -1105,8 +1122,7 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
                 <div>
                   <div className="flex justify-between text-sm">
                     <span className="font-semibold text-white">
-                      Compradores indecisos (comparan precio o consultan con
-                      amigos)
+                      Comprador Indeciso ({analytics.indecisiveBuyersCount})
                     </span>
                     <span className="font-bold text-violet-400">
                       {analytics.indecisiveBuyersPct}%
@@ -1114,13 +1130,13 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
                   </div>
                   <div className="mt-2 h-2.5 w-full overflow-hidden rounded-full bg-zinc-800">
                     <div
-                      className="h-full rounded-full bg-violet-500"
+                      className="h-full rounded-full bg-violet-500 transition-all duration-500"
                       style={{ width: `${analytics.indecisiveBuyersPct}%` }}
                     />
                   </div>
                   <p className="mt-1.5 text-xs text-zinc-400">
-                    Revisan varias veces la página antes de decidir la cantidad
-                    de entradas.
+                    Revisan varias veces la página o cambian de pestaña antes de
+                    decidir su compra.
                   </p>
                 </div>
               </div>
@@ -1136,10 +1152,28 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
                   (Métrica de catálogo / proyección B2B)
                 </p>
                 <h3 className="mt-3 text-lg font-bold text-white">
-                  Oportunidades para impulsar tus ventas
+                  Oportunidades y desempeño antifraude
                 </h3>
 
                 <ul className="mt-4 space-y-3 text-sm text-zinc-300">
+                  <li className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-3.5">
+                    <strong className="text-white">
+                      Protección en tiempo real sin fricción:
+                    </strong>{' '}
+                    Evaluación conductual promedio en{' '}
+                    <span className="font-semibold text-emerald-400">
+                      {analytics.avgLatencyMs} ms
+                    </span>{' '}
+                    (p95:{' '}
+                    <span className="font-semibold text-violet-300">
+                      {analytics.p95LatencyMs} ms
+                    </span>
+                    , meta &lt; 80 ms), bloqueando{' '}
+                    <strong className="text-white">
+                      {analytics.blockedBotsCount} intentos de reventa
+                    </strong>
+                    .
+                  </li>
                   <li className="rounded-2xl border border-zinc-800 bg-zinc-950/70 p-3.5">
                     <strong className="text-white">
                       Horario estelar de compra:

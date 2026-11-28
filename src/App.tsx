@@ -18,6 +18,7 @@ import {
   confirmTicketOrderPayment,
   createOrganizerEvent,
   createTicketReservation,
+  fetchLiveAudienceAnalytics,
   fetchLiveBcvRate,
   fetchLiveEvents,
   fetchLiveOrganizerOrders,
@@ -76,6 +77,11 @@ export function App() {
     createEmptyCheckoutFormState()
   );
 
+  const refreshAnalyticsLive = useCallback(async () => {
+    const latest = await fetchLiveAudienceAnalytics();
+    setAnalytics(latest);
+  }, []);
+
   const loadOrdersPage = useCallback(
     async (page: number, status: 'all' | OrderCommercialStatus) => {
       const res = await fetchLiveOrganizerOrders({
@@ -101,7 +107,8 @@ export function App() {
   const refreshStoreViews = useCallback(() => {
     setEvents(getEventsCatalog());
     setAnalytics(getAudienceAnalytics());
-  }, []);
+    void refreshAnalyticsLive();
+  }, [refreshAnalyticsLive]);
 
   useEffect(() => {
     enforceZeroPersistentPiiStorage();
@@ -112,10 +119,8 @@ export function App() {
     fetchLiveEvents().then(() => refreshStoreViews());
     void loadOrdersPage(1, 'all');
     void loadReconciliationPage(1);
-    fetchLiveTelemetryAnalytics().then((nextAnalytics) => {
-      setAnalytics(nextAnalytics);
-    });
-  }, [loadOrdersPage, loadReconciliationPage, refreshStoreViews]);
+    void refreshAnalyticsLive();
+  }, [loadOrdersPage, loadReconciliationPage, refreshStoreViews, refreshAnalyticsLive]);
 
   const [activeOrder, setActiveOrder] = useState<TicketOrder | null>(null);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
@@ -191,6 +196,11 @@ export function App() {
           ? err.message
           : 'No pudimos procesar tu reserva en este momento.'
       );
+      // Resetea la telemetría tras el bloqueo para permitir un reintento manual limpio
+      // y refresca de inmediato el contador de bots bloqueados en VelozTix Pro
+      resetSessionTelemetry();
+      setAnalytics(getAudienceAnalytics());
+      void refreshAnalyticsLive();
     } finally {
       setIsProcessing(false);
     }
@@ -337,6 +347,7 @@ export function App() {
         onChangeRole={(role) => {
           setActiveRole(role);
           if (role === 'organizer') {
+            void refreshAnalyticsLive();
             fetchLiveEvents().then(() => refreshStoreViews());
             void loadOrdersPage(ordersPage, ordersFilter);
             void loadReconciliationPage(reconciliationPage);
@@ -424,9 +435,7 @@ export function App() {
             onCancelOrderManually={handleManualCancelFromOrganizer}
             onExecuteReconciliation={handleRunReconciliation}
             onPreviewEventAsBuyer={handlePreviewEventFromOrganizer}
-            onRefreshAnalytics={() => {
-              fetchLiveTelemetryAnalytics().then(setAnalytics);
-            }}
+            onRefreshAnalytics={refreshAnalyticsLive}
           />
         )}
       </main>

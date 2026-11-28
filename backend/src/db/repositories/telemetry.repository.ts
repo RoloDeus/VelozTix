@@ -1,5 +1,8 @@
 import { DatabaseSync } from 'node:sqlite';
-import { TelemetrySession } from '../../types/domain.js';
+import {
+  AiTelemetryEventRecord,
+  TelemetrySession,
+} from '../../types/domain.js';
 import { mapRow } from '../helpers.js';
 
 export class TelemetryRepository {
@@ -47,5 +50,38 @@ export class TelemetryRepository {
       session.inference_latency_ms,
       session.evaluated_at
     );
+  }
+
+  /**
+   * Persiste la salida comercial anonimizada del motor de IA en AI_TELEMETRY_EVENTS (Zero PII).
+   */
+  insertAiEvent(event: AiTelemetryEventRecord): void {
+    const stmt = this.db.prepare(`
+      INSERT INTO AI_TELEMETRY_EVENTS (
+        eval_id, session_id, customer_hash, event_id, requested_quantity,
+        risk_score, verdict, profile_tag, inference_latency_ms, evaluated_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    `);
+
+    stmt.run(
+      event.eval_id,
+      event.session_id,
+      event.customer_hash,
+      event.event_id,
+      event.requested_quantity,
+      event.risk_score,
+      event.verdict,
+      event.profile_tag,
+      event.inference_latency_ms,
+      event.evaluated_at
+    );
+  }
+
+  findAllAiEvents(): AiTelemetryEventRecord[] {
+    const stmt = this.db.prepare(
+      'SELECT * FROM AI_TELEMETRY_EVENTS ORDER BY evaluated_at DESC'
+    );
+    const rows = stmt.all();
+    return rows.map((r) => mapRow<AiTelemetryEventRecord>(r)!);
   }
 }

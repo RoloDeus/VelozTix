@@ -26,6 +26,7 @@ async function bootstrap() {
     console.log(`  - POST http://${host}:${config.port}/api/v1/orders/authorize`);
     console.log(`  - GET  http://${host}:${config.port}/api/v1/orders/:order_id/status`);
     console.log(`  - POST http://${host}:${config.port}/api/v1/webhooks/pago-movil`);
+    console.log(`  - GET  http://${host}:${config.port}/api/v1/analytics/merchant-insights`);
     console.log(`  - GET  http://${host}:${config.port}/health`);
     console.log(`  - GET  http://${host}:${config.port}/api/v1/health`);
     console.log('----------------------------------------------------');

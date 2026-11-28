@@ -152,7 +152,7 @@ let eventsStore: EventItem[] = [
     venue: 'Centro Cultural Campus Montalbán',
     city: 'Caracas',
     priceUsd: 8.0,
-    priceBs: 440.0,
+    priceBs: 360.0,
     totalCapacity: 250,
     soldCount: 168,
     reservedCount: 0,
@@ -183,7 +183,7 @@ let eventsStore: EventItem[] = [
     venue: 'Terraza Nivel 8, Los Palos Grandes',
     city: 'Caracas',
     priceUsd: 12.0,
-    priceBs: 660.0,
+    priceBs: 540.0,
     totalCapacity: 180,
     soldCount: 134,
     reservedCount: 0,
@@ -214,7 +214,7 @@ let eventsStore: EventItem[] = [
     venue: 'Sala Experimental Chacao',
     city: 'Caracas',
     priceUsd: 6.0,
-    priceBs: 330.0,
+    priceBs: 270.0,
     totalCapacity: 120,
     soldCount: 89,
     reservedCount: 0,
@@ -245,7 +245,7 @@ let eventsStore: EventItem[] = [
     venue: 'Galpón Creativo Las Mercedes',
     city: 'Caracas',
     priceUsd: 10.0,
-    priceBs: 550.0,
+    priceBs: 450.0,
     totalCapacity: 350,
     soldCount: 210,
     reservedCount: 0,
@@ -382,6 +382,13 @@ let ordersStore: TicketOrder[] = [
 
 let pendingUnmatchedPaymentResolved = false;
 let blockedBotsCount = 24;
+let protectedTicketsLocal = 96;
+let localEvaluatedSessions = 100;
+let localLatenciesMs: number[] = [14, 16, 18, 15, 19];
+let cachedLiveAnalytics: AudienceAnalyticsSummary | null = null;
+
+const BOT_BLOCKED_UI_MESSAGE =
+  'Detectamos una actividad inusual en tu sesión. Por favor ingresa tus datos manualmente e inténtalo de nuevo.';
 
 // Intento de sincronización silenciosa con el Backend en el inicio
 void fetchLiveEvents();
@@ -439,6 +446,11 @@ export function incrementEventViewCount(eventId: string): void {
   eventsStore = eventsStore.map((ev) =>
     ev.id === eventId ? { ...ev, viewsCount: ev.viewsCount + 1 } : ev
   );
+  fetch(`${BACKEND_BASE_URL}/analytics/event-view`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ event_id: eventId }),
+  }).catch(() => {});
 }
 
 export function createOrganizerEvent(rawInput: CreateNewEventInput): EventItem {
@@ -551,11 +563,15 @@ export async function createTicketReservation(
       dwell_time: telemetry.dwell_time_ms,
       scroll_depth: telemetry.scroll_depth_pct,
       checkout_fill_time_ms:
-        telemetry.keystroke_dynamics?.checkout_fill_time_ms || 2500,
+        telemetry.keystroke_dynamics?.checkout_fill_time_ms ?? 0,
       keystroke_dynamics: {
         avg_flight_time_ms:
           telemetry.keystroke_dynamics?.avg_inter_key_ms || 120,
-        cursor_linearity_index: telemetry.cursor_linearity_index,
+        // Cuando hay pegado instantáneo (copy_paste_flag), el índice refleja trayectoria lineal automatizada
+        cursor_linearity_index: telemetry.keystroke_dynamics?.copy_paste_flag
+          ? 0.94
+          : telemetry.cursor_linearity_index ??
+            (telemetry.pointer_events_count > 0 ? 0.35 : 0.82),
       },
       copy_paste_flag:
         telemetry.keystroke_dynamics?.copy_paste_flag ?? false,
@@ -577,15 +593,20 @@ export async function createTicketReservation(
     });
 
     if (response.status === 403) {
+      isBackendLive = true;
       blockedBotsCount += 1;
-      throw new Error(
-        'Detectamos un llenado automático inusual. Por favor verifica tus datos e inténtalo de nuevo.'
-      );
+      protectedTicketsLocal += quantity;
+      localEvaluatedSessions += 1;
+      throw new Error(BOT_BLOCKED_UI_MESSAGE);
     }
 
     if (response.status === 201) {
       const authData = await response.json();
       isBackendLive = true;
+      localEvaluatedSessions += 1;
+      if (typeof authData.ai_evaluation?.inference_latency_ms === 'number') {
+        localLatenciesMs.push(authData.ai_evaluation.inference_latency_ms);
+      }
 
       const totalBs = authData.amount_bs || pricing.totalBs;
 
@@ -649,7 +670,7 @@ export async function createTicketReservation(
       return connectedOrder;
     }
   } catch (err: any) {
-    if (err.message && err.message.includes('llenado automático')) {
+    if (err.message && err.message.includes('actividad inusual')) {
       throw err;
     }
     isBackendLive = false;
@@ -660,12 +681,13 @@ export async function createTicketReservation(
   // ==========================================
   const customerHash = await generateCustomerHash(buyer);
   const silentEval = evaluateSilentTelemetry(telemetry);
+  localEvaluatedSessions += 1;
+  localLatenciesMs.push(silentEval.inferenceLatencyMs);
 
   if (!silentEval.approved) {
     blockedBotsCount += 1;
-    throw new Error(
-      'Detectamos un llenado automático inusual. Por favor verifica tus datos e inténtalo de nuevo.'
-    );
+    protectedTicketsLocal += quantity;
+    throw new Error(BOT_BLOCKED_UI_MESSAGE);
   }
 
   eventsStore = eventsStore.map((ev) =>
@@ -1407,12 +1429,18 @@ export async function runCommercialReconciliation(): Promise<ReconciliationSumma
 
 export interface AudienceAnalyticsSummary {
   totalViews: number;
+  evaluatedSessionsCount: number;
   conversionRatePct: number;
+  directFansCount: number;
   directFansPct: number;
+  indecisiveBuyersCount: number;
   indecisiveBuyersPct: number;
   blockedBotsCount: number;
   protectedTicketsCount: number;
   totalTicketsSold: number;
+  avgLatencyMs: number;
+  p95LatencyMs: number;
+  isLiveBackend: boolean;
   totalTelemetrySessions?: number;
   avgRiskScore?: number;
   avgInferenceLatencyMs?: number;
@@ -1453,11 +1481,11 @@ export async function fetchLiveTelemetryAnalytics(): Promise<AudienceAnalyticsSu
   return getAudienceAnalytics();
 }
 
-export function getAudienceAnalytics(): AudienceAnalyticsSummary {
+function buildLocalFallbackAnalytics(): AudienceAnalyticsSummary {
   const totalViews = eventsStore.reduce((sum, e) => sum + e.viewsCount, 0);
   const totalTicketsSold = eventsStore.reduce((sum, e) => sum + e.soldCount, 0);
   const conversionRatePct = Number(
-    Math.min(48.5, ((totalTicketsSold / Math.max(1, totalViews)) * 100)).toFixed(1)
+    Math.min(48.5, (totalTicketsSold / Math.max(1, totalViews)) * 100).toFixed(1)
   );
 
   // Author's anti-vibecoding note: si el backend responde en vivo con 0 sesiones, no mezclar estado en vivo con el 68/32 estático
@@ -1465,12 +1493,18 @@ export function getAudienceAnalytics(): AudienceAnalyticsSummary {
     if (liveTelemetryAnalytics.total_sessions === 0) {
       return {
         totalViews,
+        evaluatedSessionsCount: 0,
         conversionRatePct,
+        directFansCount: 0,
         directFansPct: 0,
+        indecisiveBuyersCount: 0,
         indecisiveBuyersPct: 0,
         blockedBotsCount: 0,
         protectedTicketsCount: 0,
         totalTicketsSold,
+        avgLatencyMs: 0,
+        p95LatencyMs: 0,
+        isLiveBackend: true,
         totalTelemetrySessions: 0,
         avgRiskScore: 0,
         avgInferenceLatencyMs: 0,
@@ -1489,12 +1523,18 @@ export function getAudienceAnalytics(): AudienceAnalyticsSummary {
 
     return {
       totalViews,
+      evaluatedSessionsCount: liveTelemetryAnalytics.total_sessions,
       conversionRatePct,
+      directFansCount: fans,
       directFansPct,
+      indecisiveBuyersCount: indecisive,
       indecisiveBuyersPct,
       blockedBotsCount: effectiveBlockedBots,
       protectedTicketsCount: effectiveBlockedBots * 4,
       totalTicketsSold,
+      avgLatencyMs: liveTelemetryAnalytics.avg_inference_latency_ms,
+      p95LatencyMs: liveTelemetryAnalytics.avg_inference_latency_ms,
+      isLiveBackend: true,
       totalTelemetrySessions: liveTelemetryAnalytics.total_sessions,
       avgRiskScore: liveTelemetryAnalytics.avg_risk_score,
       avgInferenceLatencyMs: liveTelemetryAnalytics.avg_inference_latency_ms,
@@ -1503,24 +1543,100 @@ export function getAudienceAnalytics(): AudienceAnalyticsSummary {
   }
 
   const paidOrders = ordersStore.filter((o) => o.status === 'paid');
-  const directFansOrders =
+  const directFansCount =
     68 +
     paidOrders.filter((o) => o.buyerProfileInternal === 'fan_directo').length;
-  const indecisiveOrders =
+  const indecisiveBuyersCount =
     32 + paidOrders.filter((o) => o.buyerProfileInternal === 'indeciso').length;
-  const totalProfiled = Math.max(1, directFansOrders + indecisiveOrders);
+  const totalProfiled = Math.max(1, directFansCount + indecisiveBuyersCount);
 
-  const directFansPct = Math.round((directFansOrders / totalProfiled) * 100);
+  const directFansPct = Math.round((directFansCount / totalProfiled) * 100);
   const indecisiveBuyersPct = 100 - directFansPct;
+
+  const sortedLatencies = [...localLatenciesMs].sort((a, b) => a - b);
+  const avgLatencyMs =
+    sortedLatencies.length > 0
+      ? Number(
+          (
+            sortedLatencies.reduce((s, v) => s + v, 0) / sortedLatencies.length
+          ).toFixed(1)
+        )
+      : 16.0;
+  const p95Idx = Math.min(
+    sortedLatencies.length - 1,
+    Math.max(0, Math.ceil(sortedLatencies.length * 0.95) - 1)
+  );
+  const p95LatencyMs =
+    sortedLatencies.length > 0 ? sortedLatencies[p95Idx] : 18;
 
   return {
     totalViews,
+    evaluatedSessionsCount: localEvaluatedSessions,
     conversionRatePct,
+    directFansCount,
     directFansPct,
+    indecisiveBuyersCount,
     indecisiveBuyersPct,
     blockedBotsCount,
-    protectedTicketsCount: blockedBotsCount * 4,
+    protectedTicketsCount: protectedTicketsLocal,
     totalTicketsSold,
+    avgLatencyMs,
+    p95LatencyMs,
+    isLiveBackend: false,
     telemetrySource: 'MOCK_FALLBACK',
   };
+}
+
+export function getAudienceAnalytics(): AudienceAnalyticsSummary {
+  if (cachedLiveAnalytics) {
+    return { ...cachedLiveAnalytics };
+  }
+  return buildLocalFallbackAnalytics();
+}
+
+/**
+ * Conecta en tiempo real la pestaña "Analítica de Audiencia (VelozTix Pro)"
+ * con GET /api/v1/analytics/merchant-insights (salidas reales anonimizadas de SQLite).
+ * Si el backend está apagado, conmuta transparentemente al fallback dinámico en memoria.
+ */
+export async function fetchLiveAudienceAnalytics(): Promise<AudienceAnalyticsSummary> {
+  try {
+    const res = await fetch(`${BACKEND_BASE_URL}/analytics/merchant-insights`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      isBackendLive = true;
+
+      const localViews = eventsStore.reduce((sum, e) => sum + e.viewsCount, 0);
+      const liveSummary: AudienceAnalyticsSummary = {
+        totalViews: Math.max(data.total_event_views || 0, localViews),
+        evaluatedSessionsCount: data.total_sessions_evaluated ?? 0,
+        conversionRatePct: data.conversion_rate_pct ?? 0,
+        directFansCount: data.profile_distribution?.direct_fans_count ?? 0,
+        directFansPct: data.profile_distribution?.direct_fans_pct ?? 0,
+        indecisiveBuyersCount:
+          data.profile_distribution?.indecisive_buyers_count ?? 0,
+        indecisiveBuyersPct:
+          data.profile_distribution?.indecisive_buyers_pct ?? 0,
+        blockedBotsCount: data.anti_bot_protection?.rejected_bot_attempts ?? 0,
+        protectedTicketsCount:
+          data.anti_bot_protection?.protected_tickets_count ?? 0,
+        totalTicketsSold: data.total_tickets_sold ?? 0,
+        avgLatencyMs: data.ai_latency_ms?.avg_ms ?? 0,
+        p95LatencyMs: data.ai_latency_ms?.p95_ms ?? 0,
+        isLiveBackend: true,
+      };
+
+      cachedLiveAnalytics = liveSummary;
+      return liveSummary;
+    }
+  } catch {
+    isBackendLive = false;
+  }
+
+  cachedLiveAnalytics = null;
+  return buildLocalFallbackAnalytics();
 }
