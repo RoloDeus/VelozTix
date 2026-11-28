@@ -5,14 +5,24 @@
  */
 import crypto from 'node:crypto';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
 
-dotenv.config({ path: path.resolve(process.cwd(), '.env') });
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+dotenv.config({ path: path.resolve(__dirname, '..', '.env') });
+dotenv.config();
 
 const BASE_URL = (
   process.env.DEMO_API_BASE_URL || 'http://localhost:8000/api/v1'
 ).replace(/\/+$/, '');
-const API_KEY = process.env.API_KEY || 'test_api_key_ucab_2026';
+const apiKey = process.env.API_KEY?.trim();
+if (!apiKey) {
+  throw new Error(
+    '[DemoTraffic] Missing required API_KEY. Define API_KEY in backend/.env or environment variables before running demo:traffic.'
+  );
+}
+const API_KEY: string = apiKey;
 
 // Llave efímera de firma cliente en memoria para simular cabeceras AppSec del Front-End
 const ephemeralClientHmacKey = crypto.randomBytes(24).toString('hex');

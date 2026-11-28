@@ -214,12 +214,35 @@ export function App() {
     }
   };
 
-  // Secuencia 3: Reverso / Anulación y Liberación de Cupo
-  const handleCancelOrExpireOrder = useCallback(() => {
+  // Secuencia 3a: Expiración TTL (05:00 / 300s) -> Libera cupo (REVERSED) conservando evento y cantidad para reintento ágil
+  const handleExpireOrder = useCallback(() => {
     if (!activeOrder) return;
     cancelOrReverseTicketOrder(activeOrder.id);
+    enforceZeroPersistentPiiStorage();
+    refreshStoreViews();
+  }, [activeOrder, refreshStoreViews]);
+
+  // Secuencia 3b: Reintento Ágil al Expirar -> Conserva selectedEventId y ticketQty sin persistir PII en localStorage
+  const handleRetryNewOrder = useCallback(() => {
+    setActiveOrder(null);
+    setCheckoutError(null);
+    setCheckoutForm(createEmptyCheckoutFormState());
+    enforceZeroPersistentPiiStorage();
+    resetSessionTelemetry();
+    refreshStoreViews();
+    setBuyerStep('checkout');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }, [refreshStoreViews, resetSessionTelemetry]);
+
+  // Secuencia 3c: Cancelación voluntaria hacia la cartelera
+  const handleCancelToCatalog = useCallback(() => {
+    if (activeOrder && activeOrder.status !== 'cancelled') {
+      cancelOrReverseTicketOrder(activeOrder.id);
+    }
     setActiveOrder(null);
     setSelectedEventId(null);
+    setCheckoutForm(createEmptyCheckoutFormState());
+    enforceZeroPersistentPiiStorage();
     resetSessionTelemetry();
     refreshStoreViews();
     fetchLiveEvents().then(() => refreshStoreViews());
@@ -368,7 +391,9 @@ export function App() {
               <PaymentQRView
                 order={activeOrder}
                 onConfirmPayment={handleConfirmPayment}
-                onCancelOrExpire={handleCancelOrExpireOrder}
+                onExpireOrder={handleExpireOrder}
+                onRetryNewOrder={handleRetryNewOrder}
+                onCancelToCatalog={handleCancelToCatalog}
                 isProcessing={isProcessing}
                 bcvRate={bcvRate}
               />

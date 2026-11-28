@@ -1,6 +1,6 @@
-# Catálogo y Guía Completa de Pruebas — VelozTix
+# Catálogo y Guía Completa de Pruebas — VelozTix (Equipo 3)
 
-Este documento describe **todas las pruebas** implementadas en la plataforma **VelozTix**, su significado técnico-financiero, los componentes que validan y las instrucciones paso a paso para ejecutarlas.
+Este documento describe **todas las pruebas** implementadas en la plataforma **VelozTix (Equipo 3)**, su significado técnico-financiero bajo **SUDEBAN 641.10 y 001-21** y **PCI-DSS v4.0** (alcance delegador), la integración con el simulador propio de **InstaPago** (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`, sin usar endpoints privados de la API real), los componentes que validan y las instrucciones paso a paso para ejecutarlas.
 
 ---
 
@@ -11,6 +11,7 @@ Este documento describe **todas las pruebas** implementadas en la plataforma **V
 | **Pruebas Integrales y de Seguridad** | `backend/tests/backend.spec.ts` | 19 tests | Valida criptografía PII, middlewares, endpoints REST, reglas anti-tampering y conciliación. |
 | **Matriz de Certificación Técnica** | `backend/tests/certification.test.ts` | 10 tests (TC-01 a TC-10) | Valida el ciclo de vida transaccional bancario, ISO 8583, SLA de IA y resiliencia de inventario. |
 | **Benchmark de Rendimiento y Estrés** | `backend/scripts/kpi_benchmark.ts` | 200 TXS concurrentes | Evalúa latencias p95 (< 80 ms IA), rendimiento sostenido en TPS ($\ge$ 30 TPS) y concurrencia SQLite. |
+| **Baseline de IA y Dataset Sintético** | `ai_service/train_baseline.py` · `test_ai_service.py` | 2,500 muestras / 3 tests | Genera el dataset sintético normalizado, entrena el modelo `Random Forest + Isolation Forest` y valida el microservicio `FastAPI`. |
 | **Pruebas de Compilación y Tipado** | `tsc -b`, `npm run build` | Frontend + Backend | Garantiza cero errores de tipos TypeScript y empaquetado de producción limpio. |
 | **Pruebas Manuales / E2E Front-End** | Navegador (`http://localhost:5173`) | 5 flujos | Comprueba experiencia de usuario, telemetría silenciosa DOM y conmutación al modo híbrido/offline. |
 
@@ -33,6 +34,21 @@ npm run benchmark
 # 4. Verificar compilación estricta de TypeScript en Frontend y Backend
 npm run backend:build
 npm run build
+
+# 5. Generar el Dataset Sintético Estructurado (2,500 muestras raw + normalizadas)
+npm run ai:dataset
+# (o directamente: python ai_service/generate_dataset.py)
+
+# 6. Entrenar y evaluar el Algoritmo Baseline (Random Forest + Isolation Forest)
+npm run ai:train
+# (o directamente: python ai_service/train_baseline.py)
+
+# 7. Ejecutar la suite de pruebas del Motor de IA y Dataset en Python
+python ai_service/test_ai_service.py
+
+# 8. Levantar el microservicio de IA (FastAPI en http://127.0.0.1:8001)
+npm run ai:serve
+# (o directamente: python ai_service/app.py)
 ```
 
 ---
@@ -114,16 +130,16 @@ npm run build
 * **Qué significa:** Cumple la directiva de seguridad financiera: **jamás sobre-vender el aforo físico**. En lugar de emitir un boleto inválido, marca la orden para devolución de dinero (`REFUND_PENDING`) y alerta al administrador.
 
 #### 14. Conciliación Caso C (Revocación Inmediata): Anulación de boletos sin respaldo
-* **Qué hace:** Detecta órdenes que figuran como pagadas en el sistema pero que no aparecen en el extracto oficial de InstaPago [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO].
+* **Qué hace:** Detecta órdenes que figuran como pagadas en el sistema pero que no aparecen en el extracto simulado de InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`).
 * **Qué significa:** Previene fraudes por inyecciones espurias o pagos no compensados: revoca los boletos de inmediato a estado **`REVOKED`**, impidiendo el acceso al evento.
 
 #### 15. Registro automático en mock y consulta de reporte en `GET /settlements/report`
-* **Qué hace:** Verifica que cada captura exitosa registre el pago en el servicio de liquidación del comercio organizador.
-* **Qué significa:** Asegura que la auditoría bancaria del comercio disponga en todo momento del reporte consolidado de recaudación.
+* **Qué hace:** Verifica que cada captura exitosa registre el pago en el servicio simulado de liquidación de InstaPago del comercio organizador.
+* **Qué significa:** Asegura que la auditoría comercial del organizador disponga en todo momento del reporte consolidado de recaudación.
 
 #### 16. Inyección directa de entradas externas (`external_settlement_entries`)
 * **Qué hace:** Ejecuta la conciliación enviando un arreglo de transacciones en el cuerpo del request, cruzando alternativamente por `order_id`, `payment_reference` o `de37_rrn`.
-* **Qué significa:** Permite al organizador cargar extractos bancarios en lote (ej. archivos CSV o conciliación manual de fin de mes).
+* **Qué significa:** Permite al organizador cargar extractos de liquidación en lote (ej. archivos CSV o conciliación manual de fin de mes).
 
 ---
 
@@ -133,9 +149,9 @@ npm run build
 * **Qué hace:** Envía un payload a `POST /api/v1/orders/authorize` con `unit_price_bs: 10.0` para un evento cuyo precio oficial en la base de datos es `360.0 Bs`.
 * **Qué significa:** Impide que un usuario malicioso modifique el código JavaScript en su navegador para comprar entradas a precios irrisorios. El servidor rechaza la transacción con **HTTP 400 Bad Request**.
 
-#### 18. Disparador seguro Sandbox (`POST /api/v1/sandbox/trigger-webhook`)
-* **Qué hace:** Emula la confirmación del pago desde el frontend sin necesidad de que el navegador conozca el `WEBHOOK_SECRET` ni calcule la firma HMAC.
-* **Qué significa:** Cumple el principio **Zero-Trust**: el cliente nunca custodia secretos bancarios; el backend es quien firma y procesa la transacción de prueba internamente.
+#### 18. Disparador seguro Sandbox (`POST /api/v1/sandbox/trigger-webhook` — `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`)
+* **Qué hace:** Emula la confirmación del pago de InstaPago desde el frontend mediante nuestro simulador propio (sin utilizar endpoints privados de la API real de InstaPago ni exponer `WEBHOOK_SECRET` al navegador).
+* **Qué significa:** Cumple el principio **Zero-Trust**: el cliente nunca custodia secretos criptográficos; el backend es quien firma y procesa la transacción de prueba internamente.
 
 #### 19. Aislamiento estricto de Bóveda PII y minimización de datos en respuestas
 * **Qué hace:** Inspecciona las respuestas JSON de los endpoints de autorización y consulta de estado.
@@ -172,7 +188,7 @@ npm run benchmark
 2. Inicializa una base de datos SQLite en memoria con modo `WAL` y `busy_timeout = 5000` para garantizar máxima concurrencia libre de bloqueos (`SQLITE_BUSY`).
 3. Dispara un lote de **200 transacciones concurrentes vía HTTP real** (simulando 85% de compradores humanos y 15% de ataques de bots automatizados).
 4. Mide de forma milimétrica los tiempos de red, latencias del motor de IA, latencias de autorización y rendimiento global.
-5. Exporta los resultados a [`kpi_results.json`](file:///c:/Users/17865/OneDrive/Documentos/Universidad_ucab/7mo_semestre/Fintech/Proyecto_Codigo/VelozTix/kpi_results.json).
+5. Exporta los resultados a [`kpi_results.json`](./kpi_results.json).
 
 ### Métricas Evaluadas y SLAs de Certificación
 
@@ -186,6 +202,45 @@ npm run benchmark
 
 ---
 
+## 🤖 2.1. Ejecución del Dataset Sintético Estructurado y Algoritmo Baseline de IA (Python + FastAPI)
+
+Ubicados en la carpeta `ai_service/`, estos scripts cubren la **Sección 6 (Baseline de IA y Dataset Sintético Estructurado)**:
+
+### 1. Generar el Dataset Sintético Estructurado (2,500 muestras)
+```bash
+npm run ai:dataset
+# Alternativa directa en Python:
+python ai_service/generate_dataset.py
+```
+* **Archivos generados en `ai_service/dataset/`:**
+  * `synthetic_telemetry_raw.csv`: 2,500 sesiones con telemetría anonimizada (`customer_hash`, `device_fingerprint`) y las 4 clases (`FAN_DECIDIDO`: 1,150, `COMPRADOR_INDECISO`: 600, `BOT_AUTOFILL`: 400, `SCALPER_MASIVO`: 350).
+  * `synthetic_telemetry_normalized.csv`: Las 13 variables numéricas normalizadas con **Min-Max ($[0,1]$)** y **Z-Score ($\mu=0, \sigma=1$)**.
+  * `normalization_stats.json`: Parámetros estadísticos ($\min, \max, \mu, \sigma$) de cada variable.
+  * `DICCIONARIO_VARIABLES.md`: Diccionario completo de variables y justificación antifraude/B2B.
+
+### 2. Entrenar y Evaluar el Algoritmo Baseline (Random Forest + Isolation Forest)
+```bash
+npm run ai:train
+# Alternativa directa en Python:
+python ai_service/train_baseline.py
+```
+* **Qué hace:** Entrena el modelo híbrido (**Random Forest Classifier** de 25 árboles CART con criterio Gini + **Isolation Forest** de 25 árboles de aislamiento) con partición 80% Train (2,000) / 20% Test (500), e imprime en consola `Accuracy`, `Precision`, `Recall`, `F1-Score`, `ROC-AUC`, Matriz de Confusión y latencia p95 (`0.0645 ms < 80 ms`).
+* **Artefactos exportados en `ai_service/models/`:**
+  * `baseline_rf_iforest_model.json`: Árboles y umbrales entrenados consumidos por FastAPI y por el backend TypeScript.
+  * `evaluation_metrics.json`: Reporte completo de validación.
+
+### 3. Ejecutar las Pruebas Automatizadas de IA y Levantar el Microservicio FastAPI
+```bash
+# Ejecutar los 3 tests unitarios del dataset, métricas y clasificación de los 4 arquetipos
+python ai_service/test_ai_service.py
+
+# Iniciar el microservicio de IA en http://127.0.0.1:8001
+npm run ai:serve
+# (Opcional: instalar dependencias FastAPI/Uvicorn con `pip install -r ai_service/requirements.txt`)
+```
+
+---
+
 ## 🖥️ 3. Pruebas Funcionales y Manuales en el Front-End
 
 Para ejecutar estas pruebas interactivas, inicia el entorno:
@@ -195,33 +250,33 @@ npm run dev:all
 # Backend:  http://localhost:8000
 ```
 
-### Flujo 1: Compra Orgánica Exitosa (Comprador Humano)
+### Flujo 1: Compra Orgánica Exitosa (Comprador Humano + Copiado Rápido Pago Móvil)
 1. Ingresa a `http://localhost:5173` y selecciona un evento (ej. *CyberFest UCAB 2026*).
-2. Selecciona la cantidad de entradas y haz clic en **Continuar Compra**.
-3. Rellena el formulario tomándote entre 5 y 10 segundos para escribir los datos (cédula, teléfono, nombre y correo).
-4. Observa cómo el sistema enmascara la cédula y teléfono en pantalla.
-5. Haz clic en **Generar Pago Móvil**.
-6. En la pantalla de Pago Móvil, observa el reloj regresivo de `05:00` minutos y el código QR dinámico.
-7. Haz clic en el botón verde **Simular Pago Aprobado**.
-8. **Resultado esperado:** La orden pasa a pagada, se emite el boleto troquelado con su código QR de acceso y se habilita el botón de descarga del ticket en PNG.
+2. Selecciona la cantidad de entradas y haz clic en **Comprar Entradas**.
+3. Rellena el formulario tomándote entre 5 y 10 segundos para escribir los datos (nombre con letras, cédula entera, teléfono entero y correo válido).
+4. Haz clic en **Continuar al Pago Móvil (Generar QR)**.
+5. En la pantalla de Pago Móvil, verifica la etiqueta **`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`**, el reloj regresivo de **`05:00`** minutos (300 segundos) y el código QR dinámico.
+6. Prueba el botón **"Copiar datos de Pago Móvil (Banco, Teléfono, RIF y Monto)"** y verifica el feedback inmediato **`"¡Copiado!"`**.
+7. Haz clic en el botón verde **Ya realicé el Pago Móvil (Confirmar vía InstaPago)**.
+8. **Resultado esperado:** La orden pasa a pagada (`SETTLED`), se emite el boleto troquelado con datos enmascarados y QR de acceso, y se habilita la descarga en PNG.
 
 ### Flujo 2: Prueba de Bloqueo Anti-Bot / Anti-Scalping
 1. En el formulario de checkout, copia los datos personales en el portapapeles y pégalos instantáneamente en los campos.
-2. Haz clic en **Generar Pago Móvil** en menos de 1 segundo tras abrir la vista.
+2. Haz clic en **Continuar al Pago Móvil (Generar QR)** en menos de 1 segundo tras abrir la vista.
 3. **Resultado esperado:** El motor de IA conductual detecta el llenado artificial y bloquea la operación mostrando una alerta de seguridad: *"Detectamos un llenado automático inusual. Por favor verifica tus datos e inténtalo de nuevo."* El aforo del evento no se reduce.
 
-### Flujo 3: Cancelación Voluntaria y Liberación de Cupo
-1. Inicia una compra y llega hasta la pantalla del QR de Pago Móvil.
-2. Observa que el contador de cupos del evento en el catálogo se reservó.
-3. Haz clic en **Cancelar Pago / Devolver Entrada**.
-4. **Resultado esperado:** La orden se marca como revertida y el cupo reservado regresa inmediatamente a la disponibilidad del evento.
+### Flujo 3: Expiración TTL (05:00) y Reintento Ágil sin Fricción
+1. Inicia una compra y llega hasta la pantalla del QR de Pago Móvil (`05:00`).
+2. Observa que el cupo del evento fue reservado temporalmente.
+3. Haz clic en **Simular expiración (TTL 05:00)** (o espera a que el reloj llegue a `00:00`).
+4. **Resultado esperado:** Se muestra el aviso de expiración indicando que el cupo fue liberado (`REVERSED`) sin cargos, junto al botón destacado **"Generar nueva orden ahora"**. Al pulsarlo, regresas de inmediato al Paso 1 conservando el evento y la cantidad seleccionada, con cero PII persistido en `localStorage`.
 
 ### Flujo 4: Auditoría y Cuadre de Pagos en el Portal del Organizador
-1. En la barra superior, cambia a la vista **Modo Organizador**.
+1. En la barra superior, cambia a la vista **Portal Organizador**.
 2. Explora las pestañas:
    * **Mis Eventos:** Ocupación de aforo en vivo y enlace con QR para Instagram.
    * **Gestión de Compras:** Listado en vivo de órdenes en estado Pagada, Pendiente o Anulada, con opción de verificar entrada en puerta.
-   * **Cierre y Conciliación:** Resumen financiero (recaudo bruto, comisión del 4.5% y monto neto liquidado) con botón **Ejecutar Cuadre de Pagos**.
+   * **Cierre y Conciliación:** Resumen financiero (recaudo bruto, **Comisión VelozTix `4.5% + $0.20/ticket`** y monto neto liquidado) con botón **Ejecutar Cuadre de Pagos**.
    * **Analítica de Audiencia:** Desglose de perfiles (*Fans directos* vs. *Indecisos*) y conteo de bots bloqueados por la IA.
 
 ### Flujo 5: Resiliencia y Modo Híbrido (Backend Online vs. Offline)
@@ -250,5 +305,4 @@ npm run dev:all
 
 ---
 
-*Documento técnico de calidad y pruebas — VelozTix (Cátedra de Desarrollo de Software Fintech, UCAB).*
-
+*Documento técnico de calidad y pruebas — VelozTix — Equipo 3 (Cátedra de Desarrollo de Software Fintech, UCAB).*

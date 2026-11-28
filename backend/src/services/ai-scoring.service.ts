@@ -5,6 +5,8 @@ import { AiEvaluationDto, WebBehaviorTelemetryDto } from '../types/openapi.js';
 export interface AiEvaluationContext {
   customerHash?: string;
   ipRequestFrequency5m?: number;
+  ticketQuantity?: number;
+  ipRequests5m?: number;
 }
 
 export interface IBehaviorAiEngine {
@@ -20,6 +22,12 @@ export interface BehaviorAiServiceOptions {
   aiInternalToken?: string;
 }
 
+/**
+ * Motor de Inferencia IA de Comportamiento y Antifraude (VelozTix Behavior & Fraud Intelligence).
+ * Prioriza el microservicio FastAPI en tiempo real (`ml/service.py` -> `veloz_ai_model.joblib`,
+ * `HYBRID_ML_POLICY_GUARD`, timeout 60 ms con circuit breaker) y conmuta de forma determinística
+ * al motor de reglas TypeScript si el microservicio no está disponible, cumpliendo SLA < 80 ms.
+ */
 export class BehaviorAiService implements IBehaviorAiEngine {
   private static circuitOpenByUrl = new Map<string, number>();
 
@@ -78,7 +86,10 @@ export class BehaviorAiService implements IBehaviorAiEngine {
         copy_paste_flag: Boolean(telemetry.copy_paste_flag),
         tab_switch_count: telemetry.tab_switch_count,
         ip_request_frequency_5m:
-          context?.ipRequestFrequency5m ?? telemetry.ip_request_frequency_5m ?? 1,
+          context?.ipRequestFrequency5m ??
+          context?.ipRequests5m ??
+          telemetry.ip_request_frequency_5m ??
+          1,
       };
 
       const res = await fetch(`${this.aiServiceUrl}/internal/v1/evaluate`, {
@@ -148,13 +159,20 @@ export class BehaviorAiService implements IBehaviorAiEngine {
     const linearity = keystroke_dynamics?.cursor_linearity_index ?? 0.3;
     const avgFlight = keystroke_dynamics?.avg_flight_time_ms ?? 120;
     const ipReqFreq =
-      context?.ipRequestFrequency5m ?? telemetry.ip_request_frequency_5m ?? 1;
+      context?.ipRequestFrequency5m ??
+      context?.ipRequests5m ??
+      telemetry.ip_request_frequency_5m ??
+      1;
+    const ticketQty = context?.ticketQuantity ?? 1;
 
     // Directiva técnica de detección antifraude:
     // Bot si checkout_fill_time_ms < 800 O (copy_paste_flag == true con cursor_linearity_index > 0.8)
+    // O ráfaga masiva de scalping por ventana de 5 minutos
     const isBotDetected =
       checkout_fill_time_ms < 800 ||
-      (copy_paste_flag === true && linearity > 0.8);
+      (copy_paste_flag === true && linearity > 0.8) ||
+      (ipReqFreq >= 12 && ticketQty >= 5) ||
+      ipReqFreq >= 20;
 
     let score = 0.08;
 

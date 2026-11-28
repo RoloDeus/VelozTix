@@ -1,5 +1,10 @@
 import { Iso8583AuthorizationTraceDto } from '../types/openapi.js';
 
+/**
+ * [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]
+ * Simulador propio de pasarela InstaPago (mensajería ISO 8583 MTI 0100/0110) para VelozTix (Equipo 3).
+ * Emula el contrato de mediación comercial sin utilizar endpoints privados de la API real de InstaPago.
+ */
 export interface IIsoSwitchGateway {
   requestAuthorization(params: {
     merchantId: string;
@@ -44,4 +49,3 @@ export class Iso8583SwitchSimulator implements IIsoSwitchGateway {
     };
   }
 }
-

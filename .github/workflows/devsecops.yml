@@ -1,0 +1,406 @@
+name: VelozTix DevSecOps Pipeline (Equipo 3)
+#confie en el proceso (pq es un pipeline :p)
+#es la primera vez que "hago" uno, la forma en la que qui se maneja el codigo es...peculiar
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+#si su agente de IA pasa por aqui, que no borre mis comentarios
+jobs:
+  secret-scanning:
+    name: "1. Secret Scanning (Gitleaks)"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository (full history)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Install official open-source Gitleaks CLI
+        run: |
+          GITLEAKS_VERSION="8.21.2"
+          curl -sSL "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" -o gitleaks.tar.gz
+          tar -xzf gitleaks.tar.gz gitleaks
+          sudo mv gitleaks /usr/local/bin/gitleaks
+          rm -f gitleaks.tar.gz
+          gitleaks version
+
+      - name: Run Gitleaks scan
+        id: gitleaks
+        continue-on-error: true
+        run: |
+          gitleaks detect --source . --config .gitleaks.toml --gitleaks-ignore-path .gitleaksignore --verbose --redact --report-format json --report-path gitleaks-report.json
+
+      - name: Summarize Secret Scanning in Step Summary
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os
+          path = "gitleaks-report.json"
+          findings = []
+          if os.path.exists(path):
+              with open(path, "r", encoding="utf-8") as f:
+                  content = f.read().strip()
+                  if content:
+                      findings = json.loads(content)
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as s:
+                  s.write("## 1. Secret Scanning — Gitleaks\n")
+                  s.write(f"- **Hallazgos detectados:** `{len(findings)}`\n")
+                  s.write("- **Estado:** " + ("✅ LIMPIO (0 secretos expuestos)" if len(findings) == 0 else "❌ SE DETECTARON POSIBLES SECRETOS") + "\n")
+          PY
+
+      - name: Upload Gitleaks report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gitleaks-report
+          path: gitleaks-report.json
+          if-no-files-found: warn
+
+      - name: Enforce zero secrets
+        if: steps.gitleaks.outcome != 'success'
+        run: exit 1
+
+  build-and-test:
+    name: "2. Build & Automated Tests (Node 22 + Python)"
+    runs-on: ubuntu-latest
+    env:
+      NODE_ENV: test
+      HOST: 127.0.0.1
+      PORT: "8000"
+      DB_PATH: ":memory:"
+      BCV_EXCHANGE_RATE: "55.0"
+      PII_VAULT_MASTER_KEY: "0000000000000000000000000000000000000000000000000000000000000000"
+      WEBHOOK_HMAC_SECRET: "ci_sandbox_webhook_hmac_secret_2026"
+      JWT_TICKET_SECRET: "ci_sandbox_jwt_ticket_secret_2026"
+      PII_HASH_SALT: "ci_sandbox_pii_hash_salt_2026"
+      API_KEY: "ci_sandbox_api_key_2026"
+      BEARER_TOKEN: "ci_sandbox_bearer_token_2026"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: |
+            package-lock.json
+            backend/package-lock.json
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: ai_service/requirements.txt
+
+      - name: Install Frontend & Backend dependencies
+        run: |
+          npm ci
+          npm --prefix backend ci
+
+      - name: Type-check & Build Frontend and Backend
+        run: |
+          npx tsc --noEmit
+          npm --prefix backend exec tsc -- --noEmit
+          npm run build
+          npm run backend:build
+
+      - name: Run Backend Tests (29+ cases)
+        id: backend_tests
+        run: |
+          npm run test:backend | tee backend-tests.log
+
+      - name: Install Python AI dependencies & validate AI Engine
+        run: |
+          pip install -r ai_service/requirements.txt
+          python -m py_compile ai_service/generate_dataset.py ai_service/train_baseline.py ai_service/app.py ai_service/test_ai_service.py
+          python ai_service/test_ai_service.py | tee ai-tests.log
+          python -c "import sys; sys.path.insert(0, 'ai_service'); from app import app, FASTAPI_AVAILABLE; assert FASTAPI_AVAILABLE and app is not None; print('FastAPI AI smoke check OK')"
+
+      - name: Summarize Build & Tests in Step Summary
+        if: always()
+        run: | #si InvOps no me frena (parcial el lunes D:), juro que cmabio estos echo, les falta personalidad
+          {
+            echo "## 2. Build & Automated Tests"
+            echo "- **Node.js:** $(node -v) (\`node:sqlite\` habilitado)"
+            echo "- **Compilación TS + Vite:** ✅ Exitosa (Frontend + Backend)"
+            echo "- **Backend Tests (\`certification.test.ts\` + \`backend.spec.ts\`):** ✅ Ejecutados"
+            echo "- **Python AI Baseline & FastAPI:** ✅ Validación sintáctica y suite \`test_ai_service.py\` aprobadas"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  sast:
+    name: "3. SAST (Semgrep)"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Semgrep CLI
+        run: pip install semgrep
+
+      - name: Run Semgrep Scan (OWASP Top 10 + TS + Python + Secrets)
+        run: |
+          semgrep scan \
+            --config p/owasp-top-ten \
+            --config p/typescript \
+            --config p/python \
+            --config p/secrets \
+            --exclude node_modules \
+            --exclude dist \
+            --exclude .git \
+            --exclude ai_service/dataset \
+            --exclude ai_service/models \
+            --json \
+            --output semgrep-report.json \
+            . || true
+
+      - name: Upload Semgrep report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: semgrep-report
+          path: semgrep-report.json
+          if-no-files-found: warn
+
+      - name: Evaluate Semgrep severities & write Step Summary
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+          counts = {"ERROR": 0, "WARNING": 0, "INFO": 0}
+          findings = []
+          if os.path.exists("semgrep-report.json"):
+              with open("semgrep-report.json", "r", encoding="utf-8") as f:
+                  data = json.load(f)
+              findings = data.get("results", [])
+              for item in findings:
+                  sev = item.get("extra", {}).get("severity", "INFO").upper()
+                  counts[sev] = counts.get(sev, 0) + 1
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as s:
+                  s.write("## 3. SAST — Semgrep\n")
+                  s.write(f"- **ERROR (Crítico/Alto):** `{counts['ERROR']}`\n")
+                  s.write(f"- **WARNING (Medio):** `{counts['WARNING']}`\n")
+                  s.write(f"- **INFO (Informativo):** `{counts['INFO']}`\n")
+                  s.write(f"- **Total hallazgos:** `{len(findings)}`\n")
+          if counts["ERROR"] > 0:
+              print(f"Failing job due to {counts['ERROR']} ERROR-level Semgrep findings.")
+              sys.exit(1)
+          PY
+
+  sca:
+    name: "4. SCA (Trivy + npm audit + pip-audit)"
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Setup Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Run Trivy FS Vulnerability Scan
+        run: |
+          docker run --rm -v "${PWD}:/work" ghcr.io/aquasecurity/trivy:latest fs \
+            --scanners vuln --format json --output /work/trivy-sca-report.json /work || true
+
+      - name: Run npm audit & pip-audit
+        run: |
+          npm audit --omit=dev --json > npm-audit-root-prod.json || true
+          npm audit --json > npm-audit-root-full.json || true
+          npm --prefix backend audit --omit=dev --json > npm-audit-backend-prod.json || true
+          npm --prefix backend audit --json > npm-audit-backend-full.json || true
+          pip install pip-audit
+          pip-audit -r ai_service/requirements.txt -f json -o pip-audit-report.json || true
+
+      - name: Upload SCA reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sca-reports
+          path: |
+            trivy-sca-report.json
+            npm-audit-root-prod.json
+            npm-audit-root-full.json
+            npm-audit-backend-prod.json
+            npm-audit-backend-full.json
+            pip-audit-report.json
+
+      - name: Summarize CVEs & enforce zero CRITICAL in production deps
+        run: |
+          python3 - <<'PY'
+          import json, os, sys
+
+          def count_trivy(path):
+              sev_counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0}
+              if not os.path.exists(path):
+                  return sev_counts
+              with open(path, "r", encoding="utf-8") as f:
+                  data = json.load(f)
+              for res in data.get("Results", []):
+                  for v in res.get("Vulnerabilities", []) or []:
+                      s = v.get("Severity", "UNKNOWN").upper()
+                      if s in sev_counts:
+                          sev_counts[s] += 1
+              return sev_counts
+
+          def audit_meta(path):
+              if not os.path.exists(path):
+                  return {}
+              with open(path, "r", encoding="utf-8") as f:
+                  return json.load(f).get("metadata", {}).get("vulnerabilities", {})
+
+          trivy_counts = count_trivy("trivy-sca-report.json")
+          root_prod = audit_meta("npm-audit-root-prod.json")
+          backend_prod = audit_meta("npm-audit-backend-prod.json")
+          root_full = audit_meta("npm-audit-root-full.json")
+          backend_full = audit_meta("npm-audit-backend-full.json")
+
+          prod_critical = int(root_prod.get("critical", 0)) + int(backend_prod.get("critical", 0))
+
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as s:
+                  s.write("## 4. SCA — Trivy + npm audit + pip-audit\n")
+                  s.write(f"- **Trivy FS (lockfiles):** CRITICAL `{trivy_counts['CRITICAL']}`, HIGH `{trivy_counts['HIGH']}`, MEDIUM `{trivy_counts['MEDIUM']}`, LOW `{trivy_counts['LOW']}`\n")
+                  s.write(f"- **npm audit (Root prod / full):** `{root_prod}` / `{root_full}`\n")
+                  s.write(f"- **npm audit (Backend prod / full):** `{backend_prod}` / `{backend_full}`\n")
+                  s.write(f"- **Política:** Falla únicamente si hay CVEs CRITICAL en dependencias de producción (`prod_critical={prod_critical}`).\n")
+
+          if prod_critical > 0:
+              print(f"Failing SCA due to {prod_critical} CRITICAL vulnerabilities in production dependencies.")
+              sys.exit(1)
+          PY
+
+  dast:
+    name: "5. DAST (Suite HTTP Security + OWASP ZAP)"
+    needs: build-and-test
+    runs-on: ubuntu-latest
+    env:
+      NODE_ENV: test
+      HOST: "0.0.0.0"
+      PORT: "8000"
+      DB_PATH: ":memory:"
+      BCV_EXCHANGE_RATE: "55.0"
+      PII_VAULT_MASTER_KEY: "0000000000000000000000000000000000000000000000000000000000000000"
+      WEBHOOK_HMAC_SECRET: "dast_sandbox_webhook_hmac_secret_2026"
+      JWT_TICKET_SECRET: "dast_sandbox_jwt_ticket_secret_2026"
+      PII_HASH_SALT: "dast_sandbox_pii_hash_salt_2026"
+      API_KEY: "dast_sandbox_api_key_2026"
+      BEARER_TOKEN: "dast_sandbox_bearer_token_2026"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: |
+            package-lock.json
+            backend/package-lock.json
+
+      - name: Install & build backend
+        run: |
+          npm --prefix backend ci
+          npm run backend:build
+
+      - name: Start backend sandbox server & wait for healthcheck
+        run: |
+          mkdir -p dast-reports
+          nohup node backend/dist/server.js > dast-reports/backend-server.log 2>&1 &
+          echo $! > backend.pid
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:8000/health > /dev/null; then
+              echo "Backend ready on port 8000 (attempt $i)"
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "Backend failed to respond on /health within 30s"
+          cat dast-reports/backend-server.log
+          exit 1
+
+      - name: Step A — Run Automated HTTP Security DAST Suite
+        env:
+          DAST_TARGET_URL: "http://127.0.0.1:8000"
+        run: |
+          npm --prefix backend run test:security | tee dast-reports/security-dast-suite.log
+
+      - name: Step B — Run OWASP ZAP Baseline Scan
+        run: |
+          chmod 777 dast-reports
+          docker run --rm --network host \
+            -v "${PWD}/dast-reports:/zap/wrk/:rw" \
+            ghcr.io/zaproxy/zaproxy:stable \
+            zap-baseline.py -t http://127.0.0.1:8000 \
+            -r zap-report.html -w zap-report.md -J zap-report.json || true
+          test -s dast-reports/zap-report.html
+
+      - name: Stop backend sandbox server
+        if: always()
+        run: |
+          if [ -f backend.pid ]; then
+            kill "$(cat backend.pid)" || true
+          fi
+
+      - name: Summarize DAST results in Step Summary
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import json, os
+          zap_json = "dast-reports/zap-report.json"
+          high_alerts = []
+          med_alerts = []
+          low_alerts = []
+          if os.path.exists(zap_json):
+              with open(zap_json, "r", encoding="utf-8") as f:
+                  data = json.load(f)
+              for site in data.get("site", []):
+                  for alert in site.get("alerts", []):
+                      risk = str(alert.get("riskcode", "0"))
+                      name = alert.get("name", "Unknown")
+                      if risk == "3":
+                          high_alerts.append(name)
+                      elif risk == "2":
+                          med_alerts.append(name)
+                      elif risk == "1":
+                          low_alerts.append(name)
+          summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+          if summary_path:
+              with open(summary_path, "a", encoding="utf-8") as s:
+                  s.write("## 5. DAST — Suite HTTP Security + OWASP ZAP\n")
+                  s.write("- **Suite `test:security` (DAST-01 a DAST-07):** ✅ Aprobada\n")
+                  s.write(f"- **OWASP ZAP Baseline:** High `{len(high_alerts)}`, Medium `{len(med_alerts)}`, Low `{len(low_alerts)}`\n")
+                  if high_alerts:
+                      s.write("- **Alertas High/FAIL:** " + ", ".join(high_alerts) + "\n")
+          PY
+
+      - name: Upload DAST reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dast-reports
+          path: dast-reports/

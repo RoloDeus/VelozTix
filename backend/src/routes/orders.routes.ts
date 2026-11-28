@@ -5,6 +5,13 @@ import { createAuthMiddleware } from '../middlewares/auth.middleware.js';
 import { createIdempotencyMiddleware } from '../middlewares/idempotency.middleware.js';
 import { OrderAuthorizationRequestDto } from '../types/openapi.js';
 
+const UNSAFE_HTML_XSS_PATTERN = /[<>]|javascript\s*:|vbscript\s*:|on[a-z]+\s*=/i;
+const ORDER_ID_PATTERN = /^[a-zA-Z0-9_-]{3,64}$/;
+
+function hasUnsafeMarkup(value: unknown): boolean {
+  return typeof value === 'string' && UNSAFE_HTML_XSS_PATTERN.test(value);
+}
+
 export function createOrdersRouter(
   orderService: OrderService,
   redis: InMemoryRedisService,
@@ -23,10 +30,36 @@ export function createOrdersRouter(
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const dto = req.body as OrderAuthorizationRequestDto;
-        if (!dto.event_id || !dto.items || !dto.buyer_pii || !dto.telemetry) {
+        if (
+          !dto ||
+          typeof dto.event_id !== 'string' ||
+          !Array.isArray(dto.items) ||
+          dto.items.length === 0 ||
+          typeof dto.buyer_pii?.national_id !== 'string' ||
+          typeof dto.buyer_pii?.phone_number !== 'string' ||
+          typeof dto.buyer_pii?.email !== 'string' ||
+          typeof dto.telemetry?.checkout_fill_time_ms !== 'number'
+        ) {
           res.status(400).json({
             error_code: 'INVALID_REQUEST',
-            message: 'Parámetros obligatorios faltantes (event_id, items, buyer_pii, telemetry).',
+            message:
+              'Parámetros obligatorios faltantes o con formato inválido (event_id, items, buyer_pii, telemetry).',
+          });
+          return;
+        }
+
+        if (
+          hasUnsafeMarkup(dto.event_id) ||
+          hasUnsafeMarkup(dto.buyer_pii.national_id) ||
+          hasUnsafeMarkup(dto.buyer_pii.phone_number) ||
+          hasUnsafeMarkup(dto.buyer_pii.email) ||
+          hasUnsafeMarkup(dto.telemetry.device_fingerprint) ||
+          dto.items.some((item) => hasUnsafeMarkup(item.ticket_tier_id))
+        ) {
+          res.status(400).json({
+            error_code: 'INVALID_INPUT',
+            message:
+              'Se detectaron caracteres o patrones no permitidos en los datos de entrada.',
           });
           return;
         }
@@ -69,6 +102,14 @@ export function createOrdersRouter(
     async (req: Request, res: Response, next: NextFunction) => {
       try {
         const { order_id } = req.params;
+        if (!order_id || !ORDER_ID_PATTERN.test(order_id)) {
+          res.status(400).json({
+            error_code: 'INVALID_ORDER_ID',
+            message: 'Identificador de orden inválido.',
+          });
+          return;
+        }
+
         const statusDto = orderService.getOrderStatus(order_id);
         if (!statusDto) {
           res.status(404).json({
@@ -87,4 +128,3 @@ export function createOrdersRouter(
 
   return router;
 }
-

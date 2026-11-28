@@ -9,6 +9,7 @@ import {
   EventItem,
   FLAT_FEE_PER_TICKET_USD,
   OrderCommercialStatus,
+  ORDER_TTL_SECONDS,
   PosterTheme,
   ReconciliationRow,
   TicketOrder,
@@ -31,8 +32,11 @@ import {
 } from '../utils/security';
 import { evaluateSilentTelemetry } from '../utils/aiScoringEngine';
 
-const BACKEND_BASE_URL = 'http://localhost:8000/api/v1';
-const API_KEY = 'test_api_key_ucab_2026';
+const BACKEND_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL
+    ? `${import.meta.env.VITE_API_BASE_URL.replace(/\/$/, '')}/api/v1`
+    : 'http://localhost:8000/api/v1';
+const API_KEY = import.meta.env.VITE_API_KEY || 'test_api_key_ucab_2026';
 
 // Bandera reactiva para saber si el backend está respondiendo en vivo
 let isBackendLive = false;
@@ -631,7 +635,7 @@ export async function createTicketReservation(
           conceptRef: authData.order_id,
           qrPayload: dynamicQrString,
           expiresAtIso: authData.expires_at,
-          ttlSeconds: authData.qr_dynamic_payload?.ttl_seconds || 300,
+          ttlSeconds: authData.qr_dynamic_payload?.ttl_seconds || ORDER_TTL_SECONDS,
         },
         gatePassQr: '',
         reconciled: false,
@@ -674,7 +678,7 @@ export async function createTicketReservation(
       : ev
   );
 
-  const ttlSeconds = 300;
+  const ttlSeconds = ORDER_TTL_SECONDS;
   const expiresAtIso = new Date(Date.now() + ttlSeconds * 1000).toISOString();
 
   const newOrder: TicketOrder = {
@@ -723,6 +727,8 @@ export async function createTicketReservation(
 
 /**
  * Paso 2 -> Paso 3: Confirmación de Pago Móvil y Emisión de Boleto Digital
+ * [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]
+ * Simulador propio que emula el contrato de mediación sin utilizar endpoints privados de la API real de InstaPago.
  * Zero-Trust Frontend: El cliente llama a POST /api/v1/sandbox/trigger-webhook
  */
 export async function confirmTicketOrderPayment(

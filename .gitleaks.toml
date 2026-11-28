@@ -1,0 +1,16 @@
+title = "VelozTix DevSecOps — Gitleaks Configuration (Equipo 3)"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Strict allowlist scoped exclusively to synthetic test fixtures, env templates, and OpenAPI docs (never production src/ or .env)"
+paths = [
+  '''^\.env\.example$''',
+  '''^backend/\.env\.example$''',
+  '''^backend/tests/''',
+  '''^backend/scripts/kpi_benchmark\.ts$''',
+  '''^openapi\.yaml$''',
+  '''^ai_service/dataset/synthetic_telemetry_.*\.csv$''',
+  '''^ai_service/models/baseline_rf_iforest_model\.json$'''
+]

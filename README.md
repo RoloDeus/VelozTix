@@ -1,8 +1,9 @@
 # VelozTix — Boletería Comercial con Pago Móvil Instantáneo y QR Digital
 
 **Cátedra:** Desarrollo de Software Fintech (Universidad Católica Andrés Bello - UCAB)  
-**Proyecto:** Plataforma de Boletería y Pasarela Merchant Mediator (InstaPago [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]) con Conciliación ISO 8583 y Bóveda PII  
-**Equipo 3:** Rolando Rodrigo Varela · Jesús Acosta · Leonel Rojas  
+**Proyecto:** Plataforma de Boletería y Mediador Comercial con Conciliación ISO 8583, Simulador Propio de InstaPago y Bóveda PII<br>
+**Equipo 3:** Rolando Rodrigo Varela · Jesús Acosta · Leonel Rojas<br>
+**Marco Normativo:** SUDEBAN 641.10 y 001-21 · PCI-DSS v4.0 (Alcance Delegador)
 
 ---
 
@@ -26,7 +27,7 @@ El ecosistema está integrado por:
 ### 1. Explorar Eventos (Vista Comprador)
 - **Cartelera y Detalle del Evento (`src/views/CatalogView.tsx`):** Catálogo filtrable de eventos con póster, fecha, lugar, precio en USD/Bs, cupos disponibles en tiempo real y resumen transparente con **Tarifa de servicio VelozTix: `4.5% + $0.20` por entrada**.
 - **Paso 1 — Datos del Asistente (`src/views/BuyerCheckoutView.tsx`):** Formulario comercial limpio (Nombre, Cédula, Teléfono, Correo) con protección y enmascaramiento automático de datos personales (`V-**.*45.892`), desglose de tarifa mixta (`4.5% + $0.20` por entrada) y selección de **Pago Móvil Instantáneo (QR Dinámico)**.
-- **Paso 2 — Pantalla de Pago con QR Dinámico (`src/views/PaymentQRView.tsx`):** Reserva temporal con reloj regresivo de `05:00` minutos, datos del Pago Móvil, código QR dinámico central con el monto exacto actualizado y acciones limpias para **confirmar el pago** (Secuencia de Captura) o **cancelar/agotar tiempo** (Secuencia de Reverso con liberación inmediata de cupo).
+- **Paso 2 — Pantalla de Pago con QR Dinámico (`src/views/PaymentQRView.tsx`):** Reserva temporal estandarizada a **`05:00` minutos (`300` segundos)** con etiqueta obligatoria **`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`**, código QR dinámico central, **botón de copiado rápido en un clic** de todos los datos de Pago Móvil (Banco, Teléfono, RIF y Monto exacto en Bs. con feedback `"¡Copiado!"`), confirmación de cobro vía simulador propio de **InstaPago** y **reintento ágil al expirar** (*"Generar nueva orden ahora"*, conservando el evento y la cantidad seleccionada tras liberar el cupo en estado `REVERSED` sin persistir PII en `localStorage`).
 - **Paso 3 — Boleto Digital Emitido (`src/views/TicketSuccessView.tsx`):** Ticket digital moderno con bordes troquelados, datos protegidos del titular, **QR de Acceso en Puerta** y descarga real de la entrada en formato `.png`.
 
 ### 2. Portal Organizador (`src/views/OrganizerPortalView.tsx`)
@@ -92,23 +93,26 @@ El backend adopta un diseño limpio, modular e impulsado por inyección de depen
 * **`MERCHANTS`:** Comercios organizadores asociados, credenciales bancarias para Pago Móvil (banco, RIF enmascarado, teléfono enmascarado) y comisiones pactadas (4.5%).
 * **`ORDERS`:** Maestro de órdenes comerciales con trazabilidad ISO 8583 (DE11 STAN, DE37 RRN, DE38 Auth Code), estado transaccional (`AUTHORIZED`, `SETTLED`, `RECONCILED`, `REVERSED`, `REFUND_PENDING`) y referencia de pago bancario.
 * **`TICKETS`:** Boletos emitidos individualmente con UUID único, nonce aleatorio y token QR JWT firmado sin datos personales.
-* **`AUDIT_LEDGER`:** Libro contable inmutable para cumplimiento normativo (SUDEBAN Resoluciones 641.10/001-21), registrando cada transición (`AUTHORIZED`, `CAPTURED`, `REVERSED`, `RECONCILED`, `REVOKED`, `ANOMALY`).
+* **`AUDIT_LEDGER`:** Libro contable inmutable para cumplimiento normativo (**SUDEBAN Res. 641.10 / Res. 001-21**, junto con **PCI-DSS v4.0** en alcance delegador), registrando cada transición (`AUTHORIZED`, `CAPTURED`, `REVERSED`, `RECONCILED`, `REVOKED`, `ANOMALY`).
 * **`BUYERS_PII_VAULT`:** Bóveda aislada que almacena la cédula, teléfono y correo electrónico cifrados con `AES-256-GCM` bajo clave maestra criptográfica, indexada exclusivamente por `customer_hash`.
 
 ### Simulador de Redis en Memoria (`InMemoryRedisService`)
 * **Bloqueo Atómico de Inventario:** Reserva atómica de cupos por evento (`reserveStock`) evitando sobreventas concurrentes (*race conditions*).
-* **TTL de 300 Segundos:** Expiración automática de órdenes no pagadas a los 5 minutos con liberación inmediata de cupo hacia el aforo disponible.
+* **TTL Estandarizado de 300 Segundos (`05:00` min):** Expiración automática de órdenes no pagadas a los 5 minutos (`RESERVATION_TTL_SECONDS = 300`) con liberación inmediata de cupo (`REVERSED`) hacia el aforo disponible.
 * **Caché de Idempotencia (24 Horas):** Almacena el hash SHA-256 del cuerpo y la respuesta HTTP para devolver el resultado original en < 15 ms ante reintentos de red.
+
+### Simulador Propio de InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`)
+* **Alcance Académico y Mediación:** VelozTix delega la validación de Pago Móvil a **InstaPago** a través de un **simulador propio** (`Iso8583SwitchSimulator`, `ExternalSettlementMockService` y `POST /api/v1/sandbox/trigger-webhook`) que emula el contrato de mediación comercial (autorización ISO 8583, webhooks firmados con `HMAC-SHA256` y reportes de liquidación) **sin utilizar endpoints privados de la API real de InstaPago**.
 
 ---
 
 ## 3. Arquitectura de Seguridad Financiera (Zero-Trust Frontend)
 
-En cumplimiento de las directivas de seguridad bancaria y comercio electrónico seguro:
+En cumplimiento de las directivas de seguridad bancaria y comercio electrónico seguro (**SUDEBAN 641.10 y 001-21** y **PCI-DSS v4.0** en alcance delegador):
 
 ### 1. Cero Secretos Criptográficos en el Front-End
 * Se eliminó cualquier referencia a `WEBHOOK_SECRET` o cálculo de firmas `HMAC-SHA256` en el código cliente (`src/`).
-* **Endpoint de Desarrollo Sandbox (`POST /api/v1/sandbox/trigger-webhook`):** Para simular la confirmación del pago en la interfaz, el navegador invoca este endpoint pasando `{ order_id, event_type }`. El servidor backend es quien lee de forma segura el secreto privado de entorno, ensambla el payload bancario, calcula la firma digital `X-Signature` e invoca la lógica de captura interna.
+* **Endpoint de Desarrollo Sandbox (`POST /api/v1/sandbox/trigger-webhook` — `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`):** Para simular la confirmación del pago en la interfaz, el navegador invoca este endpoint pasando `{ order_id, event_type }`. El servidor backend es quien lee de forma segura el secreto privado de entorno, ensambla el payload ISO 8583 de InstaPago, calcula la firma digital `X-Signature` e invoca la lógica de captura interna.
 
 ### 2. Prevención de Manipulación de Precios (Anti-Price Tampering)
 * En `POST /api/v1/orders/authorize`, aunque el cliente envíe `unit_price_bs` para satisfacer el esquema OpenAPI, el backend valida estrictamente contra la tabla `EVENTS` en SQLite.
@@ -125,19 +129,19 @@ En cumplimiento de las directivas de seguridad bancaria y comercio electrónico 
 
 | Endpoint | Método | Descripción y Reglas de Negocio |
 | :--- | :---: | :--- |
-| `/api/v1/orders/authorize` | `POST` | Valida telemetría (< 80 ms), bloquea bots (`REJECT_BOT` 403), reserva stock con TTL (300s), genera traza ISO 8583 MTI 0100/0110 y emite QR dinámico firmado. Requiere header `Idempotency-Key`. |
+| `/api/v1/orders/authorize` | `POST` | Valida telemetría (< 80 ms), bloquea bots (`REJECT_BOT` 403), reserva stock con TTL estandarizado de **300s (05:00 min)**, genera traza ISO 8583 MTI 0100/0110 vía simulador propio de InstaPago y emite QR dinámico firmado. Requiere header `Idempotency-Key`. |
 | `/api/v1/orders/{order_id}/status` | `GET` | Consulta estado en tiempo real. Retorna `ticket_qr` como `null` en `AUTHORIZED`, y entrega el JWT firmado cuando el estado es `SETTLED` o `RECONCILED`. |
-| `/api/v1/webhooks/pago-movil` | `POST` | Webhook de pasarela bancaria InstaPago [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]. Valida firma `X-Signature` HMAC-SHA256 sobre `req.rawBody` (401 si falla) e idempotencia (< 15 ms). Procesa `payment.captured` (MTI 0200) o `payment.failed` (MTI 0400). |
-| `/api/v1/settlements/reconcile` | `POST` | Motor de conciliación contable de 3 vías contra reporte del banco/adquirente. |
-| `/api/v1/sandbox/trigger-webhook` | `POST` | Disparador de pruebas seguro del lado del servidor para emular confirmaciones bancarias sin filtrar secretos. |
-| `/settlements/report` | `GET` | Mock del reporte de liquidación bancaria de InstaPago [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]. |
+| `/api/v1/webhooks/pago-movil` | `POST` | Webhook simulado de InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`). Valida firma `X-Signature` HMAC-SHA256 sobre `req.rawBody` (401 si falla) e idempotencia (< 15 ms). Procesa `payment.captured` (MTI 0200) o `payment.failed` (MTI 0400). |
+| `/api/v1/settlements/reconcile` | `POST` | Motor de conciliación contable de 3 vías contra el reporte simulado de liquidación de InstaPago. |
+| `/api/v1/sandbox/trigger-webhook` | `POST` | Disparador de pruebas seguro del lado del servidor que emula confirmaciones sin filtrar secretos ni llamar endpoints privados reales de InstaPago. |
+| `/settlements/report` | `GET` | Simulador propio del reporte de liquidación de InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`). |
 
 ### Lógica del Motor de Conciliación (Worker de 3 Vías)
-* **Caso A (Matched):** Orden en `SETTLED` que coincide por `order_id`, `payment_reference` o `de37_rrn` con el mismo monto en el reporte bancario. Pasa a estado **`RECONCILED`**.
-* **Caso B (Auto-reparación / Pasarela Caída):** Pago registrado en InstaPago [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO] pero la orden quedó en `AUTHORIZED` o `REVERSED` debido a falla en la entrega del webhook. El motor verifica stock:
+* **Caso A (Matched):** Orden en `SETTLED` que coincide por `order_id`, `payment_reference` o `de37_rrn` con el mismo monto en el reporte simulado de InstaPago. Pasa a estado **`RECONCILED`**.
+* **Caso B (Auto-reparación / Webhook Perdido):** Pago registrado en el reporte simulado de InstaPago pero la orden quedó en `AUTHORIZED` o `REVERSED` debido a falla en la entrega del webhook. El motor verifica stock:
   * Si hay inventario disponible, emite los boletos automáticamente y pasa la orden a **`RECONCILED`**.
   * Si el evento ya se agotó (`SOLD_OUT`), marca la orden como **`REFUND_PENDING`** y genera una alerta contable para evitar sobreventa.
-* **Caso C (Revocación Inmediata / Fraude):** Orden con boletos emitidos en `SETTLED` pero sin ningún respaldo de cobro en el reporte bancario externo. Los boletos se revocan inmediatamente a estado **`REVOKED`** y se audita la discrepancia.
+* **Caso C (Revocación Inmediata / Fraude):** Orden con boletos emitidos en `SETTLED` pero sin ningún respaldo de cobro en el reporte simulado de InstaPago. Los boletos se revocan inmediatamente a estado **`REVOKED`** y se audita la discrepancia.
 
 ---
 
@@ -151,10 +155,10 @@ Ubicada en `backend/tests/certification.test.ts`, valida los 10 casos de prueba 
 * **TC-04:** Rechazo de webhook por firma HMAC corrupta o ausente (HTTP 401 Unauthorized `INVALID_SIGNATURE`).
 * **TC-05:** Idempotencia ante webhook duplicado con misma `Idempotency-Key` (HTTP 200 `already_processed` en < 15 ms).
 * **TC-06:** Reverso automático ante expiración de los 300s de TTL (Orden pasa a `REVERSED` y libera el stock).
-* **TC-07:** Reverso por rechazo bancario externo `payment.failed` (HTTP 200 `reversed`, libera stock).
+* **TC-07:** Reverso por rechazo en `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]` `payment.failed` (HTTP 200 `reversed`, libera stock).
 * **TC-08:** Webhook tardío o monto discrepante (HTTP 200 `acknowledge_with_internal_alert`, auditoría de anomalía).
 * **TC-09:** Conciliación Caso B / Auto-reparación (Emite boletos si hay cupo ante caída del webhook).
-* **TC-10:** Conciliación Caso C / Discrepancia crítica (Revocación inmediata a `REVOKED` sin cobro externo).
+* **TC-10:** Conciliación Caso C / Discrepancia crítica (Revocación inmediata a `REVOKED` sin cobro en `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`).
 
 ---
 
@@ -171,6 +175,35 @@ El script `backend/scripts/kpi_benchmark.ts` somete el servidor HTTP Express y l
 | **Integridad Transaccional** | **100 % (0 errores SQLite)** | 100 % | **CUMPLE** |
 
 *Los resultados se exportan automáticamente en formato JSON estructurado a `kpi_results.json`.*
+
+---
+
+## 6.1. Motor Comercializable de IA (FastAPI), Algoritmo Baseline y Dataset Sintético
+
+En cumplimiento de la **Sección 5 y 6.7 del Documento de Concepto** y la **Sección 6 de la Rúbrica (Baseline de IA y Dataset Sintético Estructurado)**, el directorio `ai_service/` implementa el ecosistema completo en **Python + FastAPI**:
+
+### 1. Algoritmo Baseline Funcional (`ai_service/train_baseline.py` y `ai_service/app.py`)
+* **Modelo Híbrido Entrenado:** Combina un **Random Forest Classifier** (25 árboles CART con criterio de impureza Gini) para clasificación supervisada y un **Isolation Forest** (25 árboles de aislamiento aleatorio) para detección no supervisada de anomalías, compras masivas y ráfagas de *scalping*.
+* **Desempeño en Validación (Test Set = 500 sesiones):**
+  * **Accuracy:** `99.80 %` · **Precision:** `100.00 %` · **Recall:** `99.39 %` · **F1-Score:** `99.69 %` · **ROC-AUC:** `1.0000`
+  * **Latencia de Inferencia p95:** `0.0645 ms` (cumple holgadamente el SLA estricto `< 80 ms`).
+* **Integración en Tiempo Real:** El artefacto entrenado (`ai_service/models/baseline_rf_iforest_model.json`) es consumido tanto por el microservicio **FastAPI** (`ai_service/app.py` en puerto `8001`) como directamente en memoria por `BehaviorAiService` (`backend/src/services/ai-scoring.service.ts`).
+
+### 2. Dataset Sintético Estructurado (`ai_service/dataset/`)
+* **Volumen de Muestras:** **2,500 sesiones sintéticas** distribuidas en los 4 arquetipos del negocio (`FAN_DECIDIDO`: 1,150, `COMPRADOR_INDECISO`: 600, `BOT_AUTOFILL`: 400, `SCALPER_MASIVO`: 350).
+* **Telemetría Anonimizada y Normalizada:** Incluye hashes con sal (`customer_hash`, `device_fingerprint`) y las 13 variables conductuales normalizadas mediante **Min-Max ($[0,1]$)** y **Z-Score ($\mu=0, \sigma=1$)** en `synthetic_telemetry_normalized.csv`.
+* **Diccionario de Variables:** Documentado exhaustivamente en `ai_service/dataset/DICCIONARIO_VARIABLES.md`.
+
+```bash
+# Regenerar el dataset sintético estructurado (2,500 muestras raw + normalizadas)
+npm run ai:dataset
+
+# Entrenar y evaluar el modelo Baseline (Random Forest + Isolation Forest)
+npm run ai:train
+
+# Levantar el microservicio de IA (FastAPI en http://127.0.0.1:8001)
+npm run ai:serve
+```
 
 ---
 
@@ -211,11 +244,25 @@ npm run dev:backend
 npm run dev
 ```
 
-### 4. Ejecutar la Suite de Pruebas Automatizadas
-Ejecuta la suite completa de 29 pruebas (incluyendo los 10 casos de certificación técnica TC-01 a TC-10 y las pruebas de seguridad financiera Zero-Trust):
+### 4. Ejecutar la Suite de Pruebas Automatizadas y Seguridad (DAST)
+Ejecuta la suite completa de 29 pruebas (incluyendo los 10 casos de certificación técnica TC-01 a TC-10 y las pruebas de seguridad financiera Zero-Trust), además de la suite DAST HTTP:
 ```bash
 npm run test:backend
+npm run test:security
 ```
+
+---
+
+## 7.1. Pipeline DevSecOps y Seguridad (Equipo 3 · SUDEBAN Res. 641.10 / Res. 001-21 · PCI-DSS v4.0)
+
+El repositorio integra un pipeline CI/CD DevSecOps completo en [`.github/workflows/devsecops.yml`](.github/workflows/devsecops.yml) con 5 controles automatizados:
+1. **Secret Scanning:** Gitleaks CLI sobre todo el historial Git (`.gitleaks.toml`).
+2. **Build & Tests:** Compilación TypeScript/Vite en Node.js 22 (`node:sqlite`), 29 pruebas backend y suite Python IA.
+3. **SAST:** Semgrep CLI (`p/owasp-top-ten`, `p/typescript`, `p/python`, `p/secrets`).
+4. **SCA:** Trivy FS + `npm audit` + `pip-audit`.
+5. **DAST:** Suite automatizada `npm run test:security` + OWASP ZAP Baseline Scan contra el servidor vivo en `0.0.0.0:8000`.
+
+Consulta la documentación detallada, controles de hardening y registro de hallazgos en [`docs/SECURITY_DEVSECOPS.md`](docs/SECURITY_DEVSECOPS.md).
 
 ### 5. Ejecutar el Benchmark de Rendimiento y KPIs
 Ejecuta el benchmark transaccional de 200 operaciones y genera el archivo `kpi_results.json`:

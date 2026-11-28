@@ -6,7 +6,8 @@ import { createApp } from './app.js';
 
 async function bootstrap() {
   console.log('----------------------------------------------------');
-  console.log(' VelozTix Core - Backend Merchant & Mediator API');
+  console.log(' VelozTix Core - Backend Merchant & Mediator API (Equipo 3)');
+  console.log(' Gateway: [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]');
   console.log('----------------------------------------------------');
   console.log(`[Database] Connecting SQLite database at: ${config.dbPath}`);
 
@@ -17,14 +18,16 @@ async function bootstrap() {
   runSeed(db, container.redis);
 
   const app = createApp(container);
+  const host = config.host || '0.0.0.0';
 
-  const server = app.listen(config.port, () => {
-    console.log(`[Server] VelozTix Core Backend running on: http://localhost:${config.port}`);
+  const server = app.listen(config.port, host, () => {
+    console.log(`[Server] VelozTix Core Backend running on: http://${host}:${config.port}`);
     console.log(`[Server] OpenAPI Endpoints:`);
-    console.log(`  - POST http://localhost:${config.port}/api/v1/orders/authorize`);
-    console.log(`  - GET  http://localhost:${config.port}/api/v1/orders/:order_id/status`);
-    console.log(`  - POST http://localhost:${config.port}/api/v1/webhooks/pago-movil`);
-    console.log(`  - GET  http://localhost:${config.port}/health`);
+    console.log(`  - POST http://${host}:${config.port}/api/v1/orders/authorize`);
+    console.log(`  - GET  http://${host}:${config.port}/api/v1/orders/:order_id/status`);
+    console.log(`  - POST http://${host}:${config.port}/api/v1/webhooks/pago-movil`);
+    console.log(`  - GET  http://${host}:${config.port}/health`);
+    console.log(`  - GET  http://${host}:${config.port}/api/v1/health`);
     console.log('----------------------------------------------------');
   });
 
@@ -45,4 +48,3 @@ bootstrap().catch((err) => {
   console.error('[Fatal] Error starting VelozTix Backend:', err);
   process.exit(1);
 });
-
