@@ -1,5 +1,11 @@
 import { IClock } from './clock.js';
 
+/**
+ * TTL unificado de reserva de inventario (5 minutos = 300 segundos).
+ * Cumplimiento operativo VelozTix (Equipo 3) - SUDEBAN 641.10 y 001-21.
+ */
+export const RESERVATION_TTL_SECONDS = 300;
+
 export interface StockState {
   totalStock: number;
   availableStock: number;
@@ -84,7 +90,7 @@ export class InMemoryRedisService {
     eventId: string,
     orderId: string,
     quantity: number,
-    ttlSeconds = 300
+    ttlSeconds = RESERVATION_TTL_SECONDS
   ): boolean {
     this.sweepExpiredReservations();
 

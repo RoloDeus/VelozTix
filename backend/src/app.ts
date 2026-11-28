@@ -119,7 +119,8 @@ export function createApp(container: AppContainer): Express {
     res.status(200).json(buildHealthPayload());
   });
 
-  // Root endpoint mock para reporte de conciliación ([SIMULADO - SANDBOX ACADÉMICO INSTAPAGO])
+  // Root endpoint simulado para reporte de conciliación InstaPago (GET /settlements/report).
+  // [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO], sin endpoints privados de la API real.
   app.get('/settlements/report', (req, res) => {
     const merchantId = (req.query.merchant_id as string) || undefined;
     res.json(container.externalMockService.getReport(merchantId));

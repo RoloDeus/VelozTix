@@ -51,3 +51,9 @@ pip-audit-report.json
 *.njsproj
 *.sln
 *.sw?
+
+# Machine Learning & Synthetic Datasets / Figures
+ml/
+*.png
+dataset_*.csv
+synthetic_dataset.csv

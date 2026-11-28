@@ -12,8 +12,10 @@ export function createSandboxRouter(
   const router = Router();
 
   // POST /api/v1/sandbox/trigger-webhook
+  // [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]
+  // Simulador propio que emula el contrato de mediación sin endpoints privados de la API real de InstaPago.
   // Zero-Trust Frontend: El navegador nunca conoce WEBHOOK_HMAC_SECRET ni calcula HMAC.
-  // El backend lee el secreto privado, arma el payload ISO 8583 de [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO], firma con HMAC-SHA256 y procesa el webhook.
+  // El backend arma el payload ISO 8583, firma con HMAC-SHA256 y procesa el webhook.
   router.post(
     '/trigger-webhook',
     async (req: Request, res: Response, next: NextFunction) => {
@@ -23,7 +25,8 @@ export function createSandboxRouter(
         if (!order_id) {
           res.status(400).json({
             error_code: 'MISSING_ORDER_ID',
-            message: 'El campo order_id es obligatorio para disparar el webhook de prueba.',
+            message:
+              'El campo order_id es obligatorio para disparar el webhook de prueba [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO].',
           });
           return;
         }
@@ -41,7 +44,7 @@ export function createSandboxRouter(
         const eventType = isFailed ? 'payment.failed' : 'payment.captured';
         const paymentReference =
           order.payment_reference ||
-          `REF_SBX_${Math.floor(10000000 + Math.random() * 89999999)}`;
+          `REF_INSTAPAGO_${Math.floor(10000000 + Math.random() * 89999999)}`;
 
         const payload: PagoMovilWebhookPayloadDto = {
           event_type: eventType,
@@ -55,7 +58,7 @@ export function createSandboxRouter(
             mti: isFailed ? '0400' : '0200',
             de11_stan: order.de11_stan || '000000',
             de37_rrn: order.de37_rrn || '000000000000',
-            de38_auth_code: isFailed ? 'REJ_05' : 'AUTH_SBX',
+            de38_auth_code: isFailed ? 'REJ_05' : 'AUTH_IPG',
             de39_response_code: isFailed ? '05' : '00',
           },
           timestamp: new Date().toISOString(),
@@ -70,12 +73,21 @@ export function createSandboxRouter(
           ? rawIdemp[0]
           : (rawIdemp as string) || `sbx_idemp_${order.order_id}_${Date.now()}`;
 
+        console.log(
+          `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO] Disparando webhook ${eventType} para orden ${order.order_id}`
+        );
+
         const result = await webhookService.processPagoMovilWebhook({
           payload,
           rawBody,
           signatureHeader: signature,
           idempotencyKey,
         });
+
+        res.setHeader(
+          'X-Sandbox-Provider',
+          '[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]'
+        );
 
         if (result.success) {
           res.status(200).json(result.response);
@@ -94,4 +106,3 @@ export function createSandboxRouter(
 
   return router;
 }
-

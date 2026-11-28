@@ -135,4 +135,3 @@ CREATE INDEX IF NOT EXISTS idx_orders_rrn ON ORDERS(de37_rrn);
 CREATE INDEX IF NOT EXISTS idx_tickets_order ON TICKETS(order_id);
 CREATE INDEX IF NOT EXISTS idx_audit_order ON AUDIT_LEDGER(order_id);
 `;
-

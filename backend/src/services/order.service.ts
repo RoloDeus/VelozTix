@@ -1,6 +1,9 @@
 import crypto from 'node:crypto';
 import { IClock } from './clock.js';
-import { InMemoryRedisService } from './redis-simulator.service.js';
+import {
+  InMemoryRedisService,
+  RESERVATION_TTL_SECONDS,
+} from './redis-simulator.service.js';
 import { PrivacyCryptoService } from './privacy-crypto.service.js';
 import { IBehaviorAiEngine } from './ai-scoring.service.js';
 import { IIsoSwitchGateway } from './iso8583-switch.service.js';
@@ -205,9 +208,14 @@ export class OrderService {
       };
     }
 
-    // 5. Atomic Stock Reservation (TTL: 300s)
+    // 5. Atomic Stock Reservation (TTL estandarizado: 300s / 05:00 min)
     const orderId = `ord_vz_${Math.floor(10000000 + Math.random() * 89999999)}`;
-    const reserved = this.redis.reserveStock(event.event_id, orderId, totalQty, 300);
+    const reserved = this.redis.reserveStock(
+      event.event_id,
+      orderId,
+      totalQty,
+      RESERVATION_TTL_SECONDS
+    );
     if (!reserved) {
       return {
         success: false,
@@ -217,15 +225,16 @@ export class OrderService {
       };
     }
 
-    // 6. ISO 8583 Authorization Request (MTI 0100 -> 0110)
+    // 6. ISO 8583 Authorization Request (MTI 0100 -> 0110) — [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]
+    // Simulador propio que emula el contrato de mediación sin utilizar endpoints privados de la API real de InstaPago.
     const isoTrace = await this.isoSwitch.requestAuthorization({
       merchantId: merchant.merchant_id,
       amountBs: grossAmountBs,
       orderId,
     });
 
-    // 7. Dynamic QR Payload & Signature
-    const ttlSeconds = 300;
+    // 7. Dynamic QR Payload & Signature (TTL exacto de 300s / 05:00 min)
+    const ttlSeconds = RESERVATION_TTL_SECONDS;
     const expiresAtDate = new Date(this.clock.nowMs() + ttlSeconds * 1000);
     const expiresAtIso = expiresAtDate.toISOString();
     const expiresAtUnix = Math.floor(expiresAtDate.getTime() / 1000);
@@ -340,4 +349,3 @@ export class OrderService {
     };
   }
 }
-

@@ -45,14 +45,15 @@ export function createMerchantRouter(
     }
   });
 
-  // GET /api/v1/settlements/report - Reporte mock [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]
+  // GET /api/v1/settlements/report - Reporte simulado de InstaPago [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO].
+  // Simulador propio que emula el contrato de mediación sin endpoints privados de la API real.
   router.get('/settlements/report', (req: Request, res: Response) => {
     const merchantId = (req.query.merchant_id as string) || undefined;
     res.json(externalMockService.getReport(merchantId));
   });
 
   // POST /api/v1/settlements/reconcile - Worker de Conciliación
-  // Realiza el cruce entre órdenes locales y el reporte externo (Casos A, B y C)
+  // Realiza el cruce entre órdenes locales y el reporte de InstaPago (Casos A, B y C)
   router.post(
     '/settlements/reconcile',
     (req: Request, res: Response, next: NextFunction) => {

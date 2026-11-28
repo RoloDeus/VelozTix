@@ -1,6 +1,7 @@
 /**
- * Simulador de reportes de liquidación para conciliación contable de 3 vías.
- * Proveedor emulado: [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO].
+ * [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]
+ * Simulador propio de reportes de liquidación de InstaPago para conciliación contable de 3 vías.
+ * Emula el contrato de mediación sin utilizar endpoints privados de la API real.
  */
 export interface ExternalSettlementRecord {
   order_id: string;

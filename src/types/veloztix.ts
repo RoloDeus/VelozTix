@@ -72,6 +72,7 @@ export interface PagoMovilInstructions {
 export const COMMISSION_RATE = 0.045; // Esquema mixto VelozTix: 4.5% + $0.20 USD por entrada
 export const FLAT_FEE_PER_TICKET_USD = 0.2;
 export const BCV_RATE_BS = 45.0;
+export const ORDER_TTL_SECONDS = 300; // TTL unificado de reserva de inventario: 5 minutos (300 segundos)
 
 export interface OrderPricingBreakdown {
   subtotalUsd: number;
