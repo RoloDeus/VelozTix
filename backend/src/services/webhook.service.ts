@@ -253,7 +253,7 @@ export class WebhookService {
       nowIso
     );
 
-    // Registro automático en Captura para conciliación con proveedor externo
+    // Registro automático en Captura para conciliación con InstaPago [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]
     if (this.externalMockService) {
       this.externalMockService.recordSettlement({
         order_id: order.order_id,

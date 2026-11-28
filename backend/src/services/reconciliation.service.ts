@@ -5,7 +5,10 @@ import { SettlementRepository } from '../db/repositories/settlement.repository.j
 import { AuditRepository } from '../db/repositories/audit.repository.js';
 import { TicketRepository } from '../db/repositories/ticket.repository.js';
 import { EventRepository } from '../db/repositories/event.repository.js';
-import { InMemoryRedisService } from './redis-simulator.service.js';
+import {
+  InMemoryRedisService,
+  RESERVATION_TTL_SECONDS,
+} from './redis-simulator.service.js';
 import { PrivacyCryptoService } from './privacy-crypto.service.js';
 import {
   ExternalSettlementMockService,
@@ -189,7 +192,7 @@ export class ReconciliationService {
 
         // Hay cupo disponible: emitir boleto y pasar a RECONCILED
         // Ajustar stock en memoria
-        this.redis.reserveStock(order.event_id, order.order_id, order.quantity, 300);
+        this.redis.reserveStock(order.event_id, order.order_id, order.quantity, RESERVATION_TTL_SECONDS);
         this.redis.confirmReservation(order.order_id);
 
         this.orderRepo.updateStatus(

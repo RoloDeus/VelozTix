@@ -41,7 +41,8 @@ export function createApp(container: AppContainer): Express {
     });
   });
 
-  // Root endpoint mock para reporte externo de conciliación (GET /settlements/report)
+  // Root endpoint simulado para reporte de conciliación InstaPago (GET /settlements/report)
+  // [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO] Simulador propio sin endpoints privados de la API real de InstaPago.
   app.get('/settlements/report', (req, res) => {
     const merchantId = (req.query.merchant_id as string) || undefined;
     res.json(container.externalMockService.getReport(merchantId));

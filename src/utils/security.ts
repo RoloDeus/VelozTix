@@ -1,6 +1,6 @@
 /**
- * Módulo de Endurecimiento de Seguridad Client-Side (AppSec) y Validación Estricta de Entradas — VelozTix
- * Alineado con PCI-DSS 4.0 (Alcance Delegador), OWASP Top 10 y SUDEBAN 641.10 / 001-21.
+ * Módulo de Endurecimiento de Seguridad Client-Side (AppSec) y Validación Estricta de Entradas — VelozTix (Equipo 3)
+ * Alineado con PCI-DSS v4.0 (Alcance Delegador), OWASP Top 10 y SUDEBAN 641.10 y 001-21.
  */
 
 import { BuyerCheckoutForm, CreateNewEventInput } from '../types/veloztix';

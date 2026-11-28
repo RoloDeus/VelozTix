@@ -1,3 +1,8 @@
+/**
+ * [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]
+ * Simulador propio de reportes de liquidación de InstaPago para el motor de conciliación de 3 vías (Equipo 3).
+ * Emula el contrato de mediación sin utilizar endpoints privados de la API real de InstaPago.
+ */
 export interface ExternalSettlementRecord {
   order_id: string;
   merchant_id?: string;

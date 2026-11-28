@@ -6,24 +6,24 @@ info:
     Contrato OpenAPI 3.0 para **VelozTix**, plataforma mediadora de boletería con orden de pago por QR dinámico (Pago Móvil) y Motor Comercializable de IA para Detección de Fraude y Analítica de Comportamiento en Tiempo Real (< 80 ms).
     
     ### Lineamientos de Arquitectura y Cumplimiento:
-    * **Rol Estricto de Mediador Comercial:** VelozTix no capta fondos ni procesa credenciales bancarias o claves C2P. Toda validación financiera es delegada a la pasarela/suiche externo (Caja Negra) mediante mensajería mapeada a **ISO 8583**.
-    * **Privacy by Design (PCI-DSS 4.0 Delegador & SUDEBAN 641.10 / 001-21):** Los datos identificatorios del comprador (PII) viajan bajo TLS 1.3, se cifran en reposo con AES-256 en la bóveda y se seudonimizan mediante `customer_hash` (SHA-256 con sal) antes de ser evaluados por el microservicio de IA.
+    * **Rol Estricto de Mediador Comercial:** VelozTix no capta fondos ni procesa credenciales bancarias o claves C2P. Toda validación financiera es delegada a **InstaPago** mediante un **simulador propio (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`)** que emula el contrato de mediación con mensajería mapeada a **ISO 8583**, sin utilizar endpoints privados de la API real de InstaPago.
+    * **Privacy by Design (PCI-DSS v4.0 Delegador & SUDEBAN 641.10 y 001-21):** Los datos identificatorios del comprador (PII) viajan bajo TLS 1.3, se cifran en reposo con AES-256 en la bóveda y se seudonimizan mediante `customer_hash` (SHA-256 con sal) antes de ser evaluados por el microservicio de IA.
     * **Idempotencia Transaccional:** Soporte nativo de `Idempotency-Key` en creación de órdenes y recepción de webhooks para evitar cobros duplicados, doble bloqueo de stock o múltiples emisiones de boletos.
   contact:
-    name: Equipo A - Desarrollo de Software Fintech (UCAB)
+    name: Equipo 3 - Desarrollo de Software Fintech (UCAB)
     email: arquitectura@veloztix.io
 
 servers:
   - url: https://api.veloztix.io
     description: Servidor Cloud Serverless Principal (Producción / Sandbox TLS 1.3)
   - url: http://localhost:8000
-    description: Entorno de Desarrollo Local (FastAPI Mock / Simulación)
+    description: Entorno de Desarrollo Local (Express / Simulador Propio InstaPago)
 
 tags:
   - name: Orders
-    description: Orquestación del ciclo de vida de la orden de entrada (Autorización, QR Dinámico y Consulta de Estatus).
+    description: Orquestación del ciclo de vida de la orden de entrada (Autorización, QR Dinámico con TTL 300s / 05:00 min y Consulta de Estatus).
   - name: Webhooks
-    description: Recepción asíncrona de confirmaciones de cobro Pago Móvil desde la Pasarela/Suiche Externo (Captura).
+    description: Recepción asíncrona de confirmaciones de cobro Pago Móvil desde InstaPago ([SIMULADO - SANDBOX ACADÉMICO INSTAPAGO] - Captura).
 
 paths:
   /api/v1/orders/authorize:
@@ -35,7 +35,7 @@ paths:
         Recibe los datos del comprador junto con el vector de telemetría web capturado en el Front-end.
         1. Cifra el PII en bóveda (AES-256) y genera el `customer_hash` irreversible (SHA-256 + sal).
         2. Evalúa el comportamiento en el Motor de IA (< 80 ms) sin exponer PII.
-        3. Si el veredicto es `APPROVE`, bloquea temporalmente el stock en memoria (TTL), solicita autorización al suiche externo (**ISO 8583 MTI 0100 / 0110**) y ensambla el QR dinámico de Pago Móvil firmado criptográficamente.
+        3. Si el veredicto es `APPROVE`, bloquea temporalmente el stock en memoria (TTL estandarizado: 300 segundos / 05:00 min), solicita autorización al simulador propio de InstaPago (**ISO 8583 MTI 0100 / 0110**) y ensambla el QR dinámico de Pago Móvil firmado criptográficamente.
       operationId: authorizeOrder
       security:
         - BearerAuth: []
@@ -118,12 +118,12 @@ paths:
     post:
       tags:
         - Webhooks
-      summary: Webhook de confirmación y captura de Pago Móvil desde la Pasarela/Agregador Externo
+      summary: Webhook de confirmación y captura de Pago Móvil desde InstaPago ([SIMULADO - SANDBOX ACADÉMICO INSTAPAGO])
       description: |
-        Endpoint receptor de notificaciones asíncronas enviadas por la Pasarela/Suiche de Pago Móvil cuando el comprador ejecuta el pago desde su aplicación bancaria (o cuando ocurre un rechazo externo).
+        Endpoint receptor de notificaciones asíncronas enviadas por el simulador propio de **InstaPago** (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`) cuando el comprador ejecuta el Pago Móvil desde su aplicación bancaria (o cuando ocurre un rechazo). Emula el contrato de mediación sin utilizar endpoints privados de la API real de InstaPago.
         * Valida autenticidad mediante firma criptográfica `HMAC-SHA256(payload, secret)` en el header `X-Signature`.
         * Verifica idempotencia mediante `Idempotency-Key` (`X-Idempotency-Key`) y `payment_reference` (`DE37` RRN) para descartar reintentos duplicados.
-        * Si la orden está vigente (`HOLD` / `PENDING_PAYMENT`) y el monto en Bs coincide, asienta la transacción (`SETTLED` / `CAPTURED`), guarda la traza inmutable (SUDEBAN 641.10/001-21) y emite el boleto digital firmado (`HMAC/JWT`).
+        * Si la orden está vigente (`HOLD` / `PENDING_PAYMENT`, dentro del TTL de 300s / 05:00 min) y el monto en Bs coincide, asienta la transacción (`SETTLED` / `CAPTURED`), guarda la traza inmutable (SUDEBAN 641.10 y 001-21) y emite el boleto digital firmado (`HMAC/JWT`).
       operationId: handlePagoMovilWebhook
       security:
         - WebhookSignatureAuth: []
@@ -170,7 +170,7 @@ components:
       type: apiKey
       in: header
       name: X-Signature
-      description: Firma criptográfica `HMAC-SHA256(raw_body, webhook_secret)` enviada por la Pasarela/Agregador de Pago Móvil para garantizar integridad y autenticidad del origen.
+      description: Firma criptográfica `HMAC-SHA256(raw_body, webhook_secret)` enviada por el simulador propio de InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`) para garantizar integridad y autenticidad del origen.
 
   parameters:
     IdempotencyKeyHeader:
@@ -186,7 +186,7 @@ components:
       name: X-Idempotency-Key
       in: header
       required: false
-      description: Alias de soporte para pasarelas externas que envían la llave de idempotencia bajo el prefijo `X-Idempotency-Key`.
+      description: Alias de soporte para notificaciones de InstaPago que envían la llave de idempotencia bajo el prefijo `X-Idempotency-Key`.
       schema:
         type: string
         format: uuid
@@ -375,7 +375,7 @@ components:
 
     Iso8583AuthorizationTrace:
       type: object
-      description: Mapeo de campos financieros ISO 8583 intercambiados con la Pasarela/Suiche Externo durante la autorización de la orden.
+      description: Mapeo de campos financieros ISO 8583 intercambiados con el simulador propio de InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`) durante la autorización de la orden.
       properties:
         mti_request:
           type: string
@@ -401,7 +401,7 @@ components:
           example: "631200482910"
         de38_auth_code:
           type: string
-          description: Código de autorización retornado por el suiche externo.
+          description: Código de autorización retornado por el simulador propio de InstaPago.
           example: "A94F21"
         de39_response_code:
           type: string
@@ -451,7 +451,7 @@ components:
           example: "631200482910"
         ttl_seconds:
           type: integer
-          description: Tiempo de vida útil del QR dinámico controlado en memoria caché (Redis).
+          description: Tiempo de vida útil estandarizado del QR dinámico y reserva en Redis en memoria (300 segundos / 05:00 min).
           example: 300
         hmac_signature:
           type: string
@@ -502,9 +502,9 @@ components:
           type: string
           description: |
             Estado actual dentro del ciclo de vida transaccional de VelozTix:
-            * `AUTHORIZED` / `PENDING_PAYMENT`: Reserva activa esperando confirmación del webhook de Pago Móvil.
-            * `CAPTURED` / `SETTLED`: Pago confirmado por la pasarela externa y boleto digital emitido.
-            * `REVERSED`: Orden anulada por expiración del TTL en caché o rechazo notificado por el proveedor externo (stock restituido).
+            * `AUTHORIZED` / `PENDING_PAYMENT`: Reserva activa (TTL 300s / 05:00 min) esperando confirmación del webhook de Pago Móvil desde InstaPago.
+            * `CAPTURED` / `SETTLED`: Pago confirmado por InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`) y boleto digital emitido.
+            * `REVERSED`: Orden anulada por expiración del TTL de 300s en caché o rechazo notificado por InstaPago (stock restituido).
             * `RECONCILED`: Orden cuadrada exitosamente en el corte de conciliación comercial.
           enum:
             - AUTHORIZED
@@ -538,7 +538,7 @@ components:
 
     PagoMovilWebhookPayload:
       type: object
-      description: Payload enviado por la Pasarela / Agregador de Pago Móvil al confirmar o rechazar una transacción.
+      description: Payload enviado por el simulador propio de InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`) al confirmar o rechazar una transacción de Pago Móvil.
       required:
         - event_type
         - order_id
@@ -552,7 +552,7 @@ components:
           enum:
             - payment.captured
             - payment.failed
-          description: Tipo de evento notificado por el proveedor externo.
+          description: Tipo de evento notificado por el simulador propio de InstaPago.
           example: "payment.captured"
         order_id:
           type: string
@@ -565,7 +565,7 @@ components:
         amount_bs:
           type: number
           format: double
-          description: Monto exacto liquidado en Bolívares reportado por la pasarela externa.
+          description: Monto exacto liquidado en Bolívares reportado por InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`).
           example: 900.00
         rejection_reason:
           type: string

@@ -2,7 +2,7 @@
   "name": "veloztix-frontend",
   "private": true,
   "version": "0.2.0",
-  "description": "VelozTix - Prototipo Front-End Navegable, Escudo de Privacidad y Módulo de Telemetría IA en Tiempo Real (Entrega 2 - Equipo A)",
+  "description": "VelozTix - Plataforma de Boletería Comercial, Escudo de Privacidad y Módulo de Telemetría IA en Tiempo Real (Entrega 3 - Equipo 3)",
   "type": "module",
   "scripts": {
     "dev": "vite",

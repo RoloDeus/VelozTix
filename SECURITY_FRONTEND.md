@@ -1,8 +1,8 @@
 # VelozTix — Evidencia de Endurecimiento de Seguridad Front-End (AppSec)
 
-**Proyecto:** VelozTix (Mediador Comercial de Boletería y Motor de Telemetría IA)  
-**Marcos de Referencia:** PCI-DSS 4.0 (Alcance Delegador), OWASP Top 10 (2021/2025) y Normativas SUDEBAN 641.10 y 001-21  
-**Entrega:** Sesión 2 — Plan de Certificación y Blindaje Client-Side  
+**Proyecto:** VelozTix — Equipo 3 (Mediador Comercial de Boletería, Simulador Propio InstaPago y Motor de Telemetría IA)  
+**Marcos de Referencia:** PCI-DSS v4.0 (Alcance Delegador), OWASP Top 10 (2021/2025) y Normativas SUDEBAN 641.10 y 001-21  
+**Entrega:** Sesión 3 — Saneamiento Previo, Blindaje Client-Side y Mejoras UX  
 
 ---
 

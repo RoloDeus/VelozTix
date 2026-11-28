@@ -38,9 +38,11 @@ const payloadObj = {
 const payload = JSON.stringify(payloadObj);
 
 // 4. Calcular la firma HMAC-SHA256 con el payload exacto
+// [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]
+// Simulador propio que emula el contrato de mediación sin utilizar endpoints privados de la API real de InstaPago.
 const signature = crypto.createHmac('sha256', secret).update(payload).digest('hex');
 
-console.log('--- Enviando Webhook de Captura ---');
+console.log('--- [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO] Enviando Webhook de Captura ---');
 console.log('Secreto empleado:', secret);
 console.log('Firma calculada:', signature);
 
