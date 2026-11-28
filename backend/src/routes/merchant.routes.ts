@@ -17,6 +17,7 @@ export interface MerchantRouterExtraDeps {
   ticketRepo?: TicketRepository;
   apiKey?: string;
   bearerToken?: string;
+  analyticsService?: AnalyticsService;
 }
 
 export function createMerchantRouter(
@@ -26,12 +27,12 @@ export function createMerchantRouter(
   redis: InMemoryRedisService,
   reconciliationService: ReconciliationService,
   externalMockService: ExternalSettlementMockService,
-  analyticsService?: AnalyticsService
   telemetryRepo?: TelemetryRepository,
   bcvRateService?: IBcvRateService,
   extra?: MerchantRouterExtraDeps
 ): Router {
   const router = Router();
+  const analyticsService = extra?.analyticsService;
 
   // GET /api/v1/events - Lista de eventos con stock disponible en vivo desde Redis
   router.get('/events', (req: Request, res: Response, next: NextFunction) => {

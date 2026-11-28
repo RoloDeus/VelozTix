@@ -80,6 +80,8 @@ export function App() {
   const refreshAnalyticsLive = useCallback(async () => {
     const latest = await fetchLiveAudienceAnalytics();
     setAnalytics(latest);
+  }, []);
+
   const loadOrdersPage = useCallback(
     async (page: number, status: 'all' | OrderCommercialStatus) => {
       const res = await fetchLiveOrganizerOrders({
@@ -105,12 +107,11 @@ export function App() {
   const refreshStoreViews = useCallback(() => {
     setEvents(getEventsCatalog());
     setAnalytics(getAudienceAnalytics());
-  }, []);
+    void refreshAnalyticsLive();
+  }, [refreshAnalyticsLive]);
 
   useEffect(() => {
     enforceZeroPersistentPiiStorage();
-    void refreshAnalyticsLive();
-  }, [refreshAnalyticsLive]);
     fetchLiveBcvRate().then((rate) => {
       setBcvRate(rate);
       refreshStoreViews();
@@ -118,10 +119,8 @@ export function App() {
     fetchLiveEvents().then(() => refreshStoreViews());
     void loadOrdersPage(1, 'all');
     void loadReconciliationPage(1);
-    fetchLiveTelemetryAnalytics().then((nextAnalytics) => {
-      setAnalytics(nextAnalytics);
-    });
-  }, [loadOrdersPage, loadReconciliationPage, refreshStoreViews]);
+    void refreshAnalyticsLive();
+  }, [loadOrdersPage, loadReconciliationPage, refreshStoreViews, refreshAnalyticsLive]);
 
   const [activeOrder, setActiveOrder] = useState<TicketOrder | null>(null);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
@@ -136,14 +135,6 @@ export function App() {
     captureSnapshot,
     resetSessionTelemetry,
   } = useBehavioralTelemetry();
-
-  const refreshStoreViews = useCallback(() => {
-    setEvents(getEventsCatalog());
-    setOrders(getAllOrders());
-    setReconciliation(getReconciliationSummary());
-    setAnalytics(getAudienceAnalytics());
-    void refreshAnalyticsLive();
-  }, [refreshAnalyticsLive]);
 
   const selectedEvent = selectedEventId
     ? events.find((e) => e.id === selectedEventId) ||
@@ -445,9 +436,6 @@ export function App() {
             onExecuteReconciliation={handleRunReconciliation}
             onPreviewEventAsBuyer={handlePreviewEventFromOrganizer}
             onRefreshAnalytics={refreshAnalyticsLive}
-            onRefreshAnalytics={() => {
-              fetchLiveTelemetryAnalytics().then(setAnalytics);
-            }}
           />
         )}
       </main>

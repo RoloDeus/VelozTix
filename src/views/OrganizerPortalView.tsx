@@ -70,8 +70,7 @@ interface OrganizerPortalViewProps {
   onCancelOrderManually: (orderId: string) => void;
   onExecuteReconciliation: () => Promise<void>;
   onPreviewEventAsBuyer: (event: EventItem) => void;
-  onRefreshAnalytics?: () => Promise<void>;
-  onRefreshAnalytics?: () => void;
+  onRefreshAnalytics?: () => void | Promise<void>;
 }
 
 interface NewEventDraftState {

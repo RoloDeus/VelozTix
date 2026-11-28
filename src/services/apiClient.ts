@@ -570,10 +570,8 @@ export async function createTicketReservation(
         // Cuando hay pegado instantáneo (copy_paste_flag), el índice refleja trayectoria lineal automatizada
         cursor_linearity_index: telemetry.keystroke_dynamics?.copy_paste_flag
           ? 0.94
-          : telemetry.pointer_events_count > 0
-            ? 0.35
-            : 0.82,
-        cursor_linearity_index: telemetry.cursor_linearity_index,
+          : telemetry.cursor_linearity_index ??
+            (telemetry.pointer_events_count > 0 ? 0.35 : 0.82),
       },
       copy_paste_flag:
         telemetry.keystroke_dynamics?.copy_paste_flag ?? false,
@@ -1487,7 +1485,7 @@ function buildLocalFallbackAnalytics(): AudienceAnalyticsSummary {
   const totalViews = eventsStore.reduce((sum, e) => sum + e.viewsCount, 0);
   const totalTicketsSold = eventsStore.reduce((sum, e) => sum + e.soldCount, 0);
   const conversionRatePct = Number(
-    Math.min(48.5, ((totalTicketsSold / Math.max(1, totalViews)) * 100)).toFixed(1)
+    Math.min(48.5, (totalTicketsSold / Math.max(1, totalViews)) * 100).toFixed(1)
   );
 
   // Author's anti-vibecoding note: si el backend responde en vivo con 0 sesiones, no mezclar estado en vivo con el 68/32 estático
@@ -1495,12 +1493,18 @@ function buildLocalFallbackAnalytics(): AudienceAnalyticsSummary {
     if (liveTelemetryAnalytics.total_sessions === 0) {
       return {
         totalViews,
+        evaluatedSessionsCount: 0,
         conversionRatePct,
+        directFansCount: 0,
         directFansPct: 0,
+        indecisiveBuyersCount: 0,
         indecisiveBuyersPct: 0,
         blockedBotsCount: 0,
         protectedTicketsCount: 0,
         totalTicketsSold,
+        avgLatencyMs: 0,
+        p95LatencyMs: 0,
+        isLiveBackend: true,
         totalTelemetrySessions: 0,
         avgRiskScore: 0,
         avgInferenceLatencyMs: 0,
@@ -1508,7 +1512,6 @@ function buildLocalFallbackAnalytics(): AudienceAnalyticsSummary {
       };
     }
 
-  const directFansCount =
     const fans =
       liveTelemetryAnalytics.profile_distribution?.FAN_DECIDIDO ?? 0;
     const indecisive =
@@ -1520,12 +1523,18 @@ function buildLocalFallbackAnalytics(): AudienceAnalyticsSummary {
 
     return {
       totalViews,
+      evaluatedSessionsCount: liveTelemetryAnalytics.total_sessions,
       conversionRatePct,
+      directFansCount: fans,
       directFansPct,
+      indecisiveBuyersCount: indecisive,
       indecisiveBuyersPct,
       blockedBotsCount: effectiveBlockedBots,
       protectedTicketsCount: effectiveBlockedBots * 4,
       totalTicketsSold,
+      avgLatencyMs: liveTelemetryAnalytics.avg_inference_latency_ms,
+      p95LatencyMs: liveTelemetryAnalytics.avg_inference_latency_ms,
+      isLiveBackend: true,
       totalTelemetrySessions: liveTelemetryAnalytics.total_sessions,
       avgRiskScore: liveTelemetryAnalytics.avg_risk_score,
       avgInferenceLatencyMs: liveTelemetryAnalytics.avg_inference_latency_ms,
@@ -1534,7 +1543,7 @@ function buildLocalFallbackAnalytics(): AudienceAnalyticsSummary {
   }
 
   const paidOrders = ordersStore.filter((o) => o.status === 'paid');
-  const directFansOrders =
+  const directFansCount =
     68 +
     paidOrders.filter((o) => o.buyerProfileInternal === 'fan_directo').length;
   const indecisiveBuyersCount =
@@ -1543,9 +1552,6 @@ function buildLocalFallbackAnalytics(): AudienceAnalyticsSummary {
 
   const directFansPct = Math.round((directFansCount / totalProfiled) * 100);
   const indecisiveBuyersPct = 100 - directFansPct;
-  const conversionRatePct = Number(
-    Math.min(48.5, (totalTicketsSold / Math.max(1, totalViews)) * 100).toFixed(1)
-  );
 
   const sortedLatencies = [...localLatenciesMs].sort((a, b) => a - b);
   const avgLatencyMs =
