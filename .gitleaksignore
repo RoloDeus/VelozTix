@@ -1,0 +1,5 @@
+# Historical dummy-fixture fingerprints already remediated in HEAD (preserved in shared Git history)
+e79de664b8c20dad89369ef2a4a8208de99f92d3:.github/workflows/devsecops.yml:generic-api-key:80
+e79de664b8c20dad89369ef2a4a8208de99f92d3:.github/workflows/devsecops.yml:generic-api-key:311
+84097706f009e236a721231446bb1ed4909b80c5:src/services/apiClient.ts:generic-api-key:22
+d98d804b7ad85a22929fc490f715ae177aaca617:test_webhook.js:generic-api-key:11
