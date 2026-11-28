@@ -16,6 +16,7 @@ import {
   confirmTicketOrderPayment,
   createOrganizerEvent,
   createTicketReservation,
+  fetchLiveAudienceAnalytics,
   getAllOrders,
   getAudienceAnalytics,
   getEventById,
@@ -50,9 +51,15 @@ export function App() {
     createEmptyCheckoutFormState()
   );
 
+  const refreshAnalyticsLive = useCallback(async () => {
+    const latest = await fetchLiveAudienceAnalytics();
+    setAnalytics(latest);
+  }, []);
+
   useEffect(() => {
     enforceZeroPersistentPiiStorage();
-  }, []);
+    void refreshAnalyticsLive();
+  }, [refreshAnalyticsLive]);
 
   const [activeOrder, setActiveOrder] = useState<TicketOrder | null>(null);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
@@ -73,7 +80,8 @@ export function App() {
     setOrders(getAllOrders());
     setReconciliation(getReconciliationSummary());
     setAnalytics(getAudienceAnalytics());
-  }, []);
+    void refreshAnalyticsLive();
+  }, [refreshAnalyticsLive]);
 
   const selectedEvent = selectedEventId
     ? events.find((e) => e.id === selectedEventId) ||
@@ -131,6 +139,11 @@ export function App() {
           ? err.message
           : 'No pudimos procesar tu reserva en este momento.'
       );
+      // Resetea la telemetría tras el bloqueo para permitir un reintento manual limpio
+      // y refresca de inmediato el contador de bots bloqueados en VelozTix Pro
+      resetSessionTelemetry();
+      setAnalytics(getAudienceAnalytics());
+      void refreshAnalyticsLive();
     } finally {
       setIsProcessing(false);
     }
@@ -242,6 +255,9 @@ export function App() {
         activeRole={activeRole}
         onChangeRole={(role) => {
           setActiveRole(role);
+          if (role === 'organizer') {
+            void refreshAnalyticsLive();
+          }
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         onGoHome={handleGoHome}
@@ -314,6 +330,7 @@ export function App() {
             onCancelOrderManually={handleManualCancelFromOrganizer}
             onExecuteReconciliation={handleRunReconciliation}
             onPreviewEventAsBuyer={handlePreviewEventFromOrganizer}
+            onRefreshAnalytics={refreshAnalyticsLive}
           />
         )}
       </main>

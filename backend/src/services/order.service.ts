@@ -14,6 +14,7 @@ import { VaultRepository } from '../db/repositories/vault.repository.js';
 import { TelemetryRepository } from '../db/repositories/telemetry.repository.js';
 import { TicketRepository } from '../db/repositories/ticket.repository.js';
 import { AuditRepository } from '../db/repositories/audit.repository.js';
+import { mapToCommercialProfileTag } from '../types/domain.js';
 import {
   OrderAuthorizationRequestDto,
   OrderAuthorizationResponseDto,
@@ -170,6 +171,20 @@ export class OrderService {
       risk_score: aiEval.risk_score,
       verdict: aiEval.verdict,
       profile_tag: aiEval.profile_tag,
+      inference_latency_ms: aiEval.inference_latency_ms,
+      evaluated_at: nowIso,
+    });
+
+    // Persistencia comercial anonimizada para VelozTix Pro (Zero PII, indexada por customer_hash)
+    this.telemetryRepo.insertAiEvent({
+      eval_id: `aiev_${crypto.randomBytes(6).toString('hex')}`,
+      session_id: sessionId,
+      customer_hash: customerHash,
+      event_id: event.event_id,
+      requested_quantity: totalQty,
+      risk_score: aiEval.risk_score,
+      verdict: aiEval.verdict,
+      profile_tag: mapToCommercialProfileTag(aiEval.verdict, aiEval.profile_tag),
       inference_latency_ms: aiEval.inference_latency_ms,
       evaluated_at: nowIso,
     });

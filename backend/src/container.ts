@@ -17,6 +17,7 @@ import { SettlementRepository } from './db/repositories/settlement.repository.js
 import { OrderService } from './services/order.service.js';
 import { WebhookService } from './services/webhook.service.js';
 import { ReconciliationService } from './services/reconciliation.service.js';
+import { AnalyticsService } from './services/analytics.service.js';
 
 export interface AppContainer {
   db: DatabaseSync;
@@ -38,6 +39,7 @@ export interface AppContainer {
   orderService: OrderService;
   webhookService: WebhookService;
   reconciliationService: ReconciliationService;
+  analyticsService: AnalyticsService;
 }
 
 export function createContainer(
@@ -110,6 +112,12 @@ export function createContainer(
     externalMockService
   );
 
+  const analyticsService = new AnalyticsService(
+    clock,
+    telemetryRepo,
+    orderRepo
+  );
+
   return {
     db,
     clock,
@@ -130,5 +138,6 @@ export function createContainer(
     orderService,
     webhookService,
     reconciliationService,
+    analyticsService,
   };
 }

@@ -10,6 +10,32 @@ export type OrderStatus =
 export type TicketStatus = 'ACTIVE' | 'USED' | 'REVOKED';
 export type Verdict = 'APPROVE' | 'REJECT_BOT';
 export type ProfileTag = 'FAN_DECIDIDO' | 'COMPRADOR_INDECISO' | 'RIESGO_MODERADO';
+export type CommercialProfileTag =
+  | 'Comprador Humano Decidido'
+  | 'Comprador Indeciso'
+  | 'Bot / Scalper';
+
+export interface AiTelemetryEventRecord {
+  eval_id: string;
+  session_id: string;
+  customer_hash: string;
+  event_id: string;
+  requested_quantity: number;
+  risk_score: number;
+  verdict: Verdict;
+  profile_tag: CommercialProfileTag;
+  inference_latency_ms: number;
+  evaluated_at: string;
+}
+
+export function mapToCommercialProfileTag(
+  verdict: Verdict,
+  profileTag: ProfileTag
+): CommercialProfileTag {
+  if (verdict === 'REJECT_BOT') return 'Bot / Scalper';
+  if (profileTag === 'COMPRADOR_INDECISO') return 'Comprador Indeciso';
+  return 'Comprador Humano Decidido';
+}
 export type AuditEventType =
   | 'REJECT_BOT'
   | 'AUTHORIZED'
