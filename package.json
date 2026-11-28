@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "dev:backend": "npm --prefix backend run dev",
+    "dev:ai": "python -m uvicorn service:app --app-dir ml --host 127.0.0.1 --port 8001",
     "dev:all": "node scripts/dev-all.js",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
@@ -17,6 +18,7 @@
     "backend:dev": "npm --prefix backend run dev",
     "backend:build": "npm --prefix backend run build",
     "backend:seed": "npm --prefix backend run seed",
+    "demo:traffic": "npm --prefix backend run demo:traffic",
     "backend:start": "npm --prefix backend run start",
     "benchmark": "npm --prefix backend run benchmark",
     "backend:benchmark": "npm --prefix backend run benchmark",

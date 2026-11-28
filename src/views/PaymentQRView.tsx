@@ -12,7 +12,12 @@ import {
   ShieldCheck,
   XCircle,
 } from 'lucide-react';
-import { ORDER_TTL_SECONDS, TicketOrder } from '../types/veloztix';
+import {
+  BCV_RATE_BS,
+  BcvExchangeRateInfo,
+  ORDER_TTL_SECONDS,
+  TicketOrder,
+} from '../types/veloztix';
 
 /**
  * Paso 2 — Pago Móvil con QR Dinámico (TTL estandarizado: 300s / 05:00 min)
@@ -27,6 +32,7 @@ interface PaymentQRViewProps {
   onRetryNewOrder: () => void;
   onCancelToCatalog: () => void;
   isProcessing: boolean;
+  bcvRate?: BcvExchangeRateInfo;
 }
 
 export const PaymentQRView: React.FC<PaymentQRViewProps> = ({
@@ -36,7 +42,9 @@ export const PaymentQRView: React.FC<PaymentQRViewProps> = ({
   onRetryNewOrder,
   onCancelToCatalog,
   isProcessing,
+  bcvRate,
 }) => {
+  const activeRateBs = bcvRate?.rate_bs ?? BCV_RATE_BS;
   const [remainingSec, setRemainingSec] = useState<number>(() => {
     const diff = Math.floor(
       (new Date(order.pagoMovil.expiresAtIso).getTime() - Date.now()) / 1000
@@ -270,7 +278,13 @@ export const PaymentQRView: React.FC<PaymentQRViewProps> = ({
                     })}
                   </span>
                   <span className="text-xs text-zinc-400">
-                    Equivalente a ${order.totalUsd.toFixed(2)} USD
+                    Equivalente a ${order.totalUsd.toFixed(2)} USD · Tasa oficial BCV:
+                    Bs.{' '}
+                    {activeRateBs.toLocaleString('es-VE', {
+                      minimumFractionDigits: 2,
+                      maximumFractionDigits: 2,
+                    })}{' '}
+                    / USD
                   </span>
                   <span className="mt-1 text-[11px] text-zinc-500">
                     Entradas: ${order.subtotalTicketsUsd.toFixed(2)} + Tarifa de

@@ -52,8 +52,8 @@ pip-audit-report.json
 *.sln
 *.sw?
 
-# Machine Learning & Synthetic Datasets / Figures
-ml/
-*.png
-dataset_*.csv
-synthetic_dataset.csv
+# Author's anti-vibecoding note: versionar el código y artefactos reales de ml/, ignorando solo temporales de Python/Matplotlib
+ml/__pycache__/
+ml/.mplconfig/
+ml/.venv/
+*.pyc

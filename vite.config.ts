@@ -29,7 +29,7 @@ interface MinimalResponse {
 }
 
 /**
- * Plugin de pasarela local para evidenciar en la pestaña Network (DevTools)
+ * Plugin de pasarela local (InstaPago [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]) para evidenciar en la pestaña Network (DevTools)
  * las cabeceras firmadas (`Idempotency-Key`, `X-Request-Timestamp`, `X-Nonce`,
  * `X-Client-Signature`, `X-Correlation-ID`) y las cabeceras de respuesta HTTP.
  */

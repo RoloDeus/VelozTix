@@ -1,0 +1,102 @@
+{
+  "model_version": "1.0.0",
+  "trained_at_utc": "2026-11-28T03:51:41.404128+00:00",
+  "dataset": {
+    "total_samples": 3000,
+    "train_samples": 2400,
+    "test_samples": 600,
+    "split": "80/20 stratified",
+    "seed": 42,
+    "pii_columns": 0,
+    "features": [
+      "dwell_time",
+      "scroll_depth",
+      "checkout_fill_time_ms",
+      "avg_flight_time_ms",
+      "cursor_linearity_index",
+      "copy_paste_flag",
+      "tab_switch_count",
+      "ip_request_frequency_5m"
+    ]
+  },
+  "cv_5fold": {
+    "accuracy_mean": 1.0,
+    "accuracy_std": 0.0,
+    "f1_macro_mean": 1.0,
+    "f1_macro_std": 0.0,
+    "roc_auc_ovr_weighted_mean": 1.0,
+    "roc_auc_ovr_weighted_std": 0.0
+  },
+  "test_metrics": {
+    "accuracy": 1.0,
+    "per_class": {
+      "FAN_DECIDIDO": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "roc_auc_ovr": 1.0,
+        "support": 240
+      },
+      "COMPRADOR_INDECISO": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "roc_auc_ovr": 1.0,
+        "support": 200
+      },
+      "BOT_SCALPER": {
+        "precision": 1.0,
+        "recall": 1.0,
+        "f1_score": 1.0,
+        "roc_auc_ovr": 1.0,
+        "support": 160
+      }
+    },
+    "macro_avg": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1_score": 1.0,
+      "roc_auc_ovr": 1.0
+    },
+    "weighted_avg": {
+      "precision": 1.0,
+      "recall": 1.0,
+      "f1_score": 1.0,
+      "roc_auc_ovr": 1.0
+    }
+  },
+  "confusion_matrix": {
+    "labels": [
+      "FAN_DECIDIDO",
+      "COMPRADOR_INDECISO",
+      "BOT_SCALPER"
+    ],
+    "matrix": [
+      [
+        240,
+        0,
+        0
+      ],
+      [
+        0,
+        200,
+        0
+      ],
+      [
+        0,
+        0,
+        160
+      ]
+    ]
+  },
+  "latency_benchmark_ms": {
+    "iterations": 500,
+    "mean": 5.195,
+    "p50": 4.5694,
+    "p95": 7.4996,
+    "p99": 10.8321,
+    "max": 51.5804,
+    "sla_target_ms": 80.0,
+    "sla_passed": true
+  }
+}

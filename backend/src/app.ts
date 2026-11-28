@@ -182,7 +182,15 @@ export function createApp(
     container.redis,
     container.reconciliationService,
     container.externalMockService,
-    container.analyticsService
+    container.telemetryRepo,
+    container.bcvRateService,
+    {
+      vaultRepo: container.vaultRepo,
+      ticketRepo: container.ticketRepo,
+      apiKey: container.config.apiKey,
+      bearerToken: container.config.bearerToken,
+      analyticsService: container.analyticsService,
+    }
   );
   app.use('/api/v1', merchantRouter);
 

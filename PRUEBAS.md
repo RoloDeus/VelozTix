@@ -71,7 +71,7 @@ npm run ai:serve
 
 #### 3. Rechazo de webhooks con 401 INVALID_SIGNATURE antes de procesar
 * **Qué hace:** Envía peticiones al webhook `/api/v1/webhooks/pago-movil` sin el header `X-Signature` o con una firma HMAC alterada.
-* **Qué significa:** Protege la pasarela contra suplantación o inyección de cobros falsos: si un atacante no posee el `WEBHOOK_SECRET` privado, el servidor rechaza la petición con código **HTTP 401** sin consultar la base de datos ni emitir boletos.
+* **Qué significa:** Protege la pasarela InstaPago [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO] contra suplantación o inyección de cobros falsos: si un atacante no posee el `WEBHOOK_SECRET` privado, el servidor rechaza la petición con código **HTTP 401** sin consultar la base de datos ni emitir boletos.
 
 #### 4. Respuesta en < 15 ms en reintentos de webhook vía idempotencia (`already_processed`)
 * **Qué hace:** Dispara dos veces el mismo webhook de pago con idéntica `Idempotency-Key` y calcula el tiempo de respuesta en el segundo intento.

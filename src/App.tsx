@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useState } from 'react';
 import {
   AppRole,
+  BcvExchangeRateInfo,
   BuyerCheckoutForm,
   BuyerStep,
   CreateNewEventInput,
   EventItem,
+  OrderCommercialStatus,
   TicketOrder,
 } from './types/veloztix';
 import {
@@ -17,12 +19,19 @@ import {
   createOrganizerEvent,
   createTicketReservation,
   fetchLiveAudienceAnalytics,
+  fetchLiveBcvRate,
+  fetchLiveEvents,
+  fetchLiveOrganizerOrders,
+  fetchLiveReconciliationPage,
+  fetchLiveTelemetryAnalytics,
   getAllOrders,
   getAudienceAnalytics,
+  getCurrentBcvRate,
   getEventById,
   getEventsCatalog,
   getReconciliationSummary,
   incrementEventViewCount,
+  PaginationMeta,
   runCommercialReconciliation,
 } from './services/apiClient';
 import { useBehavioralTelemetry } from './hooks/useBehavioralTelemetry';
@@ -38,11 +47,28 @@ export function App() {
   const [buyerStep, setBuyerStep] = useState<BuyerStep>('catalog');
 
   const [events, setEvents] = useState<EventItem[]>(() => getEventsCatalog());
-  const [orders, setOrders] = useState<TicketOrder[]>(() => getAllOrders());
+  const [orders, setOrders] = useState<TicketOrder[]>(() => getAllOrders().slice(0, 10));
+  const [ordersFilter, setOrdersFilter] = useState<'all' | OrderCommercialStatus>('all');
+  const [ordersPage, setOrdersPage] = useState<number>(1);
+  const [ordersPagination, setOrdersPagination] = useState<PaginationMeta>(() => ({
+    page: 1,
+    page_size: 10,
+    total_items: getAllOrders().length,
+    total_pages: 1,
+    has_next: false,
+    has_prev: false,
+  }));
+  const [ordersTotalCount, setOrdersTotalCount] = useState<number>(
+    () => getAllOrders().length
+  );
+  const [reconciliationPage, setReconciliationPage] = useState<number>(1);
   const [reconciliation, setReconciliation] = useState(() =>
     getReconciliationSummary()
   );
   const [analytics, setAnalytics] = useState(() => getAudienceAnalytics());
+  const [bcvRate, setBcvRate] = useState<BcvExchangeRateInfo>(() =>
+    getCurrentBcvRate()
+  );
 
   const [selectedEventId, setSelectedEventId] = useState<string | null>(null);
   const [ticketQty, setTicketQty] = useState<number>(1);
@@ -54,12 +80,48 @@ export function App() {
   const refreshAnalyticsLive = useCallback(async () => {
     const latest = await fetchLiveAudienceAnalytics();
     setAnalytics(latest);
+  const loadOrdersPage = useCallback(
+    async (page: number, status: 'all' | OrderCommercialStatus) => {
+      const res = await fetchLiveOrganizerOrders({
+        page,
+        pageSize: 10,
+        status,
+        sort: 'recent',
+      });
+      setOrders(res.items);
+      setOrdersPagination(res.pagination);
+      setOrdersPage(res.pagination.page);
+      setOrdersTotalCount(res.summary?.total_orders ?? res.pagination.total_items);
+    },
+    []
+  );
+
+  const loadReconciliationPage = useCallback(async (page: number) => {
+    const nextRec = await fetchLiveReconciliationPage(page, 10);
+    setReconciliation(nextRec);
+    setReconciliationPage(nextRec.pagination?.page ?? page);
+  }, []);
+
+  const refreshStoreViews = useCallback(() => {
+    setEvents(getEventsCatalog());
+    setAnalytics(getAudienceAnalytics());
   }, []);
 
   useEffect(() => {
     enforceZeroPersistentPiiStorage();
     void refreshAnalyticsLive();
   }, [refreshAnalyticsLive]);
+    fetchLiveBcvRate().then((rate) => {
+      setBcvRate(rate);
+      refreshStoreViews();
+    });
+    fetchLiveEvents().then(() => refreshStoreViews());
+    void loadOrdersPage(1, 'all');
+    void loadReconciliationPage(1);
+    fetchLiveTelemetryAnalytics().then((nextAnalytics) => {
+      setAnalytics(nextAnalytics);
+    });
+  }, [loadOrdersPage, loadReconciliationPage, refreshStoreViews]);
 
   const [activeOrder, setActiveOrder] = useState<TicketOrder | null>(null);
   const [isProcessing, setIsProcessing] = useState<boolean>(false);
@@ -131,9 +193,13 @@ export function App() {
       setCheckoutForm(createEmptyCheckoutFormState());
       setActiveOrder(reservedOrder);
       refreshStoreViews();
+      void loadOrdersPage(1, ordersFilter);
+      void loadReconciliationPage(1);
+      fetchLiveTelemetryAnalytics().then(setAnalytics);
       setBuyerStep('payment_qr');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
+      fetchLiveTelemetryAnalytics().then(setAnalytics);
       setCheckoutError(
         err instanceof Error
           ? err.message
@@ -156,6 +222,9 @@ export function App() {
     try {
       const confirmed = await confirmTicketOrderPayment(activeOrder.id);
       setActiveOrder(confirmed);
+      await fetchLiveEvents();
+      await loadOrdersPage(ordersPage, ordersFilter);
+      await loadReconciliationPage(reconciliationPage);
       refreshStoreViews();
       setBuyerStep('ticket_issued');
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -195,12 +264,24 @@ export function App() {
     enforceZeroPersistentPiiStorage();
     resetSessionTelemetry();
     refreshStoreViews();
+    fetchLiveEvents().then(() => refreshStoreViews());
+    void loadOrdersPage(ordersPage, ordersFilter);
+    void loadReconciliationPage(reconciliationPage);
     setCatalogNotice(
       'Tu reserva ha sido cancelada y el cupo fue liberado.'
     );
     setBuyerStep('catalog');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-  }, [activeOrder, refreshStoreViews, resetSessionTelemetry]);
+  }, [
+    activeOrder,
+    loadOrdersPage,
+    loadReconciliationPage,
+    ordersFilter,
+    ordersPage,
+    reconciliationPage,
+    refreshStoreViews,
+    resetSessionTelemetry,
+  ]);
 
   const handleFinishTicketFlow = () => {
     setActiveOrder(null);
@@ -224,6 +305,8 @@ export function App() {
       const updated = getAllOrders().find((o) => o.id === orderId) || null;
       setActiveOrder(updated);
     }
+    await loadOrdersPage(ordersPage, ordersFilter);
+    await loadReconciliationPage(reconciliationPage);
     refreshStoreViews();
   };
 
@@ -234,14 +317,31 @@ export function App() {
       setBuyerStep('catalog');
     }
     refreshStoreViews();
+    void loadOrdersPage(ordersPage, ordersFilter);
+    void loadReconciliationPage(reconciliationPage);
   };
 
   const handleRunReconciliation = async () => {
-    const nextRec = await runCommercialReconciliation();
-    setReconciliation(nextRec);
+    await runCommercialReconciliation();
+    await fetchLiveEvents();
+    await loadOrdersPage(ordersPage, ordersFilter);
+    await loadReconciliationPage(1);
     setEvents(getEventsCatalog());
-    setOrders(getAllOrders());
-    setAnalytics(getAudienceAnalytics());
+    const nextAnalytics = await fetchLiveTelemetryAnalytics();
+    setAnalytics(nextAnalytics);
+  };
+
+  const handleChangeOrderFilter = (nextFilter: 'all' | OrderCommercialStatus) => {
+    setOrdersFilter(nextFilter);
+    void loadOrdersPage(1, nextFilter);
+  };
+
+  const handleChangeOrdersPage = (nextPage: number) => {
+    void loadOrdersPage(nextPage, ordersFilter);
+  };
+
+  const handleChangeReconciliationPage = (nextPage: number) => {
+    void loadReconciliationPage(nextPage);
   };
 
   const handlePreviewEventFromOrganizer = (ev: EventItem) => {
@@ -257,6 +357,10 @@ export function App() {
           setActiveRole(role);
           if (role === 'organizer') {
             void refreshAnalyticsLive();
+            fetchLiveEvents().then(() => refreshStoreViews());
+            void loadOrdersPage(ordersPage, ordersFilter);
+            void loadReconciliationPage(reconciliationPage);
+            fetchLiveTelemetryAnalytics().then(setAnalytics);
           }
           window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
@@ -282,6 +386,7 @@ export function App() {
                 onBuyTickets={handleStartCheckout}
                 noticeMessage={catalogNotice}
                 onDismissNotice={() => setCatalogNotice(null)}
+                bcvRate={bcvRate}
               />
             )}
 
@@ -298,6 +403,7 @@ export function App() {
                 onGenerateOrder={handleGeneratePaymentOrder}
                 isSubmitting={isProcessing}
                 errorMessage={checkoutError}
+                bcvRate={bcvRate}
               />
             )}
 
@@ -309,6 +415,7 @@ export function App() {
                 onRetryNewOrder={handleRetryNewOrder}
                 onCancelToCatalog={handleCancelToCatalog}
                 isProcessing={isProcessing}
+                bcvRate={bcvRate}
               />
             )}
 
@@ -325,12 +432,22 @@ export function App() {
             orders={orders}
             reconciliation={reconciliation}
             analytics={analytics}
+            bcvRate={bcvRate}
+            ordersFilter={ordersFilter}
+            ordersPagination={ordersPagination}
+            ordersTotalCount={ordersTotalCount}
+            onChangeOrderFilter={handleChangeOrderFilter}
+            onChangeOrdersPage={handleChangeOrdersPage}
+            onChangeReconciliationPage={handleChangeReconciliationPage}
             onCreateEvent={handleCreateNewEvent}
             onConfirmOrderManually={handleManualConfirmFromOrganizer}
             onCancelOrderManually={handleManualCancelFromOrganizer}
             onExecuteReconciliation={handleRunReconciliation}
             onPreviewEventAsBuyer={handlePreviewEventFromOrganizer}
             onRefreshAnalytics={refreshAnalyticsLive}
+            onRefreshAnalytics={() => {
+              fetchLiveTelemetryAnalytics().then(setAnalytics);
+            }}
           />
         )}
       </main>

@@ -4,6 +4,7 @@ import { IClock, SystemClock } from './services/clock.js';
 import { InMemoryRedisService } from './services/redis-simulator.service.js';
 import { PrivacyCryptoService } from './services/privacy-crypto.service.js';
 import { BehaviorAiService, IBehaviorAiEngine } from './services/ai-scoring.service.js';
+import { BcvRateService, IBcvRateService } from './services/bcv-rate.service.js';
 import { IIsoSwitchGateway, Iso8583SwitchSimulator } from './services/iso8583-switch.service.js';
 import { ExternalSettlementMockService } from './services/external-settlement-mock.service.js';
 import { MerchantRepository } from './db/repositories/merchant.repository.js';
@@ -26,6 +27,7 @@ export interface AppContainer {
   redis: InMemoryRedisService;
   cryptoService: PrivacyCryptoService;
   aiEngine: IBehaviorAiEngine;
+  bcvRateService: IBcvRateService;
   isoSwitch: IIsoSwitchGateway;
   externalMockService: ExternalSettlementMockService;
   merchantRepo: MerchantRepository;
@@ -49,6 +51,7 @@ export function createContainer(
   options: {
     startAutoSweep?: boolean;
     aiEngine?: IBehaviorAiEngine;
+    bcvRateService?: IBcvRateService;
     isoSwitch?: IIsoSwitchGateway;
     externalMockService?: ExternalSettlementMockService;
   } = {}
@@ -60,7 +63,22 @@ export function createContainer(
     config.jwtHmacSecret,
     config.webhookSecret
   );
-  const aiEngine = options.aiEngine ?? new BehaviorAiService();
+  const aiEngine =
+    options.aiEngine ??
+    new BehaviorAiService({
+      aiServiceUrl: config.aiServiceUrl,
+      aiTimeoutMs: config.aiTimeoutMs,
+      aiInternalToken: config.aiInternalToken,
+    });
+  const bcvRateService =
+    options.bcvRateService ??
+    new BcvRateService({
+      apiUrl: config.bcvRateApiUrl,
+      fallbackRate: config.bcvFallbackRate ?? config.bcvExchangeRate,
+      cacheTtlMs: config.bcvCacheTtlMs,
+      disableLiveFetch: config.nodeEnv === 'test',
+      clock,
+    });
   const isoSwitch = options.isoSwitch ?? new Iso8583SwitchSimulator();
   const externalMockService =
     options.externalMockService ?? new ExternalSettlementMockService();
@@ -87,7 +105,8 @@ export function createContainer(
     telemetryRepo,
     ticketRepo,
     auditRepo,
-    config.bcvExchangeRate
+    bcvRateService,
+    config.nodeEnv === 'test'
   );
 
   const webhookService = new WebhookService(
@@ -125,6 +144,7 @@ export function createContainer(
     redis,
     cryptoService,
     aiEngine,
+    bcvRateService,
     isoSwitch,
     externalMockService,
     merchantRepo,

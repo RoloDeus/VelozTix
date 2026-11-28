@@ -40,6 +40,7 @@ export class InMemoryRedisService {
   private stockMap = new Map<string, StockState>();
   private reservations = new Map<string, ReservationRecord>();
   private idempotencyStore = new Map<string, IdempotencyRecord>();
+  private rateWindowStore = new Map<string, number[]>();
   private expirationListeners: ReservationExpiredListener[] = [];
   private sweepTimer: NodeJS.Timeout | null = null;
 
@@ -220,10 +221,26 @@ export class InMemoryRedisService {
     });
   }
 
+  // ==========================================
+  // Sliding Window Rate Counter (TTL: 300s / 5m)
+  // ==========================================
+  incrementRequestFrequency5m(key: string, windowSeconds = 300): number {
+    // Author's anti-vibecoding note: ventana deslizante real de 5 minutos para alimentar ip_request_frequency_5m sin valores fijos
+    const nowMs = this.clock.nowMs();
+    const cutoffMs = nowMs - windowSeconds * 1000;
+    const activeTimestamps = (this.rateWindowStore.get(key) || []).filter(
+      (ts) => ts > cutoffMs
+    );
+    activeTimestamps.push(nowMs);
+    this.rateWindowStore.set(key, activeTimestamps);
+    return activeTimestamps.length;
+  }
+
   clearAll(): void {
     this.stockMap.clear();
     this.reservations.clear();
     this.idempotencyStore.clear();
+    this.rateWindowStore.clear();
   }
 }
 
