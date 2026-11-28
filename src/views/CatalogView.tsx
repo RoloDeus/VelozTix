@@ -13,6 +13,8 @@ import {
   Users,
 } from 'lucide-react';
 import {
+  BCV_RATE_BS,
+  BcvExchangeRateInfo,
   calculateVelozTixPricing,
   EventCategory,
   EventItem,
@@ -30,6 +32,7 @@ interface CatalogViewProps {
   onBuyTickets: () => void;
   noticeMessage: string | null;
   onDismissNotice: () => void;
+  bcvRate?: BcvExchangeRateInfo;
 }
 
 const CATEGORIES: ('Todos' | EventCategory)[] = [
@@ -49,11 +52,13 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   onBuyTickets,
   noticeMessage,
   onDismissNotice,
+  bcvRate,
 }) => {
   const [activeCategory, setActiveCategory] = useState<'Todos' | EventCategory>(
     'Todos'
   );
   const [searchQuery, setSearchQuery] = useState<string>('');
+  const activeRateBs = bcvRate?.rate_bs ?? BCV_RATE_BS;
 
   // ==========================================================================
   // MODO DETALLE DEL EVENTO
@@ -61,7 +66,8 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   if (selectedEvent) {
     const pricing = calculateVelozTixPricing(
       selectedEvent.priceUsd,
-      ticketQty
+      ticketQty,
+      activeRateBs
     );
 
     return (
@@ -259,6 +265,14 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                     </span>
                     <span className="text-xs text-zinc-400">
                       Ref. ${pricing.totalUsd.toFixed(2)} USD
+                    </span>
+                    <span className="block text-[11px] text-zinc-500">
+                      Tasa oficial BCV: Bs.{' '}
+                      {activeRateBs.toLocaleString('es-VE', {
+                        minimumFractionDigits: 2,
+                        maximumFractionDigits: 2,
+                      })}{' '}
+                      / USD
                     </span>
                   </div>
                 </div>

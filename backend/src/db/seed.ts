@@ -85,10 +85,24 @@ export function runSeed(db: DatabaseSync, redis?: InMemoryRedisService): void {
     },
   ];
 
+  // Author's anti-vibecoding note: hidratar soldStock en Redis desde ORDERS persistidas en SQLite para no reiniciar en 0 vendidas
+  const soldByEvent = new Map<string, number>();
+  const soldRows = db
+    .prepare(
+      `SELECT event_id, COALESCE(SUM(quantity), 0) AS sold_qty
+       FROM ORDERS
+       WHERE status IN ('SETTLED', 'CAPTURED', 'RECONCILED')
+       GROUP BY event_id`
+    )
+    .all() as Array<{ event_id: string; sold_qty: number }>;
+  for (const row of soldRows) {
+    soldByEvent.set(row.event_id, Number(row.sold_qty) || 0);
+  }
+
   for (const ev of events) {
     eventRepo.upsert(ev);
     if (redis) {
-      redis.initEventStock(ev.event_id, ev.total_stock, 0);
+      redis.initEventStock(ev.event_id, ev.total_stock, soldByEvent.get(ev.event_id) ?? 0);
     }
   }
 }

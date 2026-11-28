@@ -149,7 +149,15 @@ export function createApp(container: AppContainer): Express {
     container.auditRepo,
     container.redis,
     container.reconciliationService,
-    container.externalMockService
+    container.externalMockService,
+    container.telemetryRepo,
+    container.bcvRateService,
+    {
+      vaultRepo: container.vaultRepo,
+      ticketRepo: container.ticketRepo,
+      apiKey: container.config.apiKey,
+      bearerToken: container.config.bearerToken,
+    }
   );
   app.use('/api/v1', merchantRouter);
 

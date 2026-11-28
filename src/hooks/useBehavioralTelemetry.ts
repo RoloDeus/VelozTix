@@ -42,6 +42,7 @@ export function useBehavioralTelemetry(): UseBehavioralTelemetryReturn {
   const lastPointerSampleRef = useRef<{ x: number; y: number; t: number } | null>(
     null
   );
+  const pointerPathRef = useRef<Array<{ x: number; y: number }>>([]);
 
   useEffect(() => {
     generateDeviceFingerprint().then((fp) => {
@@ -140,6 +141,10 @@ export function useBehavioralTelemetry(): UseBehavioralTelemetryReturn {
         }
       }
       lastPointerSampleRef.current = { x: e.clientX, y: e.clientY, t: now };
+      pointerPathRef.current.push({ x: e.clientX, y: e.clientY });
+      if (pointerPathRef.current.length > 120) {
+        pointerPathRef.current.shift();
+      }
     };
 
     const onPointerDown = () => {
@@ -202,6 +207,24 @@ export function useBehavioralTelemetry(): UseBehavioralTelemetryReturn {
         ? Math.max(1, Math.round(performance.now() - firstCheckoutFocusRef.current))
         : 0;
 
+    // Índice real de linealidad del cursor: distancia euclidiana inicio-fin / longitud total del recorrido
+    const path = pointerPathRef.current;
+    let cursorLinearityIndex = 0.82;
+    if (path.length >= 2) {
+      const first = path[0];
+      const last = path[path.length - 1];
+      const directDist = Math.hypot(last.x - first.x, last.y - first.y);
+      let totalPath = 0;
+      for (let i = 1; i < path.length; i += 1) {
+        totalPath += Math.hypot(path[i].x - path[i - 1].x, path[i].y - path[i - 1].y);
+      }
+      if (totalPath >= 1) {
+        cursorLinearityIndex = Number(
+          Math.min(1, Math.max(0, directDist / totalPath)).toFixed(4)
+        );
+      }
+    }
+
     return {
       session_id: sessionIdRef.current,
       dwell_time_ms: dwellTimeMsRef.current,
@@ -216,6 +239,7 @@ export function useBehavioralTelemetry(): UseBehavioralTelemetryReturn {
       },
       tab_switch_count: tabSwitchCountRef.current,
       pointer_events_count: pointerEventsCountRef.current,
+      cursor_linearity_index: cursorLinearityIndex,
       interaction_speed: interactionSpeedRef.current,
       device_fingerprint: deviceFingerprintRef.current,
     };
@@ -230,6 +254,7 @@ export function useBehavioralTelemetry(): UseBehavioralTelemetryReturn {
     pasteEventsCountRef.current = 0;
     keystrokesCountRef.current = 0;
     backspaceCorrectionsRef.current = 0;
+    pointerPathRef.current = [];
   }, []);
 
   return {

@@ -1,4 +1,5 @@
 import dotenv from 'dotenv';
+import crypto from 'node:crypto';
 import path from 'node:path';
 
 dotenv.config();
@@ -8,6 +9,9 @@ export interface AppConfig {
   host?: string;
   nodeEnv: string;
   bcvExchangeRate: number;
+  bcvRateApiUrl?: string;
+  bcvFallbackRate?: number;
+  bcvCacheTtlMs?: number;
   privacySalt: string;
   vaultMasterKey: Buffer;
   jwtHmacSecret: string;
@@ -15,6 +19,9 @@ export interface AppConfig {
   dbPath: string;
   apiKey: string;
   bearerToken: string;
+  aiServiceUrl?: string;
+  aiTimeoutMs?: number;
+  aiInternalToken?: string;
   corsOrigins?: string[];
 }
 
@@ -65,11 +72,30 @@ const corsOrigins = process.env.CORS_ORIGINS
       .filter(Boolean)
   : defaultCorsOrigins;
 
+const fallbackBcvRate =
+  Math.round(
+    (Number(process.env.BCV_FALLBACK_RATE || process.env.BCV_EXCHANGE_RATE) ||
+      55.0) * 100
+  ) / 100;
+
+// Author's anti-vibecoding note: fail-closed si NODE_ENV=production no define AI_INTERNAL_TOKEN; token efímero en dev/test
+function resolveAiInternalToken(): string {
+  const envToken = process.env.AI_INTERNAL_TOKEN?.trim();
+  if (nodeEnv === 'production' && !envToken) {
+    throw new Error('AI_INTERNAL_TOKEN is required in production (fail-closed).');
+  }
+  return envToken || crypto.randomBytes(24).toString('hex');
+}
+
 export const config: AppConfig = {
   port: Number(process.env.PORT) || 8000,
   host: process.env.HOST || '0.0.0.0',
   nodeEnv,
-  bcvExchangeRate: Number(process.env.BCV_EXCHANGE_RATE) || 55.0,
+  bcvExchangeRate: fallbackBcvRate,
+  bcvRateApiUrl:
+    process.env.BCV_RATE_API_URL || 'https://ve.dolarapi.com/v1/dolares/oficial',
+  bcvFallbackRate: fallbackBcvRate,
+  bcvCacheTtlMs: Number(process.env.BCV_CACHE_TTL_MS) || 3_600_000,
   privacySalt: resolveSecret(
     'PII_HASH_SALT',
     'PRIVACY_SALT',
@@ -89,5 +115,8 @@ export const config: AppConfig = {
   dbPath: process.env.DB_PATH || path.join(process.cwd(), 'data', 'veloztix.sqlite'),
   apiKey: resolveSecret('API_KEY', null, 'test_api_key_ucab_2026'),
   bearerToken: resolveSecret('BEARER_TOKEN', null, 'test_bearer_token_ucab_2026'),
+  aiServiceUrl: process.env.AI_SERVICE_URL || 'http://127.0.0.1:8001',
+  aiTimeoutMs: Number(process.env.AI_TIMEOUT_MS) || 60,
+  aiInternalToken: resolveAiInternalToken(),
   corsOrigins,
 };
