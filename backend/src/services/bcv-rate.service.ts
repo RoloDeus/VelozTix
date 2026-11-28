@@ -1,6 +1,6 @@
 import { IClock, SystemClock } from './clock.js';
 
-export type BcvRateSource = 'BCV_API_LIVE' | 'FALLBACK_ENV';
+export type BcvRateSource = 'BCV_API_LIVE' | 'BCV_CACHE_STALE' | 'FALLBACK_ENV';
 
 export interface BcvRateResponse {
   currency_pair: 'USD/VES';
@@ -33,12 +33,14 @@ export class BcvRateService implements IBcvRateService {
   private readonly apiUrl: string;
   private readonly fallbackRate: number;
   private readonly cacheTtlMs: number;
+  private readonly failureCooldownMs = 60_000;
   private readonly timeoutMs: number;
   private readonly disableLiveFetch: boolean;
   private readonly clock: IClock;
 
   private cached: BcvRateResponse | null = null;
   private expiresAtMs = 0;
+  private lastValidLiveRate: number | null = null;
 
   constructor(options: BcvRateServiceOptions = {}) {
     this.apiUrl =
@@ -62,7 +64,7 @@ export class BcvRateService implements IBcvRateService {
     if (this.cached && this.clock.nowMs() < this.expiresAtMs) {
       return this.cached.rate_bs;
     }
-    return this.fallbackRate;
+    return this.lastValidLiveRate ?? this.fallbackRate;
   }
 
   async getRate(): Promise<BcvRateResponse> {
@@ -73,7 +75,7 @@ export class BcvRateService implements IBcvRateService {
     }
 
     if (this.disableLiveFetch) {
-      return this.buildFallbackResponse(nowMs);
+      return this.cacheAndReturnDegraded(nowMs);
     }
 
     try {
@@ -84,7 +86,7 @@ export class BcvRateService implements IBcvRateService {
       });
 
       if (!response.ok) {
-        return this.buildFallbackResponse(nowMs);
+        return this.cacheAndReturnDegraded(nowMs);
       }
 
       const data = (await response.json()) as Record<string, unknown>;
@@ -94,10 +96,11 @@ export class BcvRateService implements IBcvRateService {
         typeof candidate === 'number' ? candidate : Number(candidate);
 
       if (!Number.isFinite(numericRate) || numericRate <= 0) {
-        return this.buildFallbackResponse(nowMs);
+        return this.cacheAndReturnDegraded(nowMs);
       }
 
       const rateBs = round2(numericRate);
+      this.lastValidLiveRate = rateBs;
       const updatedAt = new Date(nowMs).toISOString();
       const cachedUntil = new Date(nowMs + this.cacheTtlMs).toISOString();
 
@@ -113,20 +116,36 @@ export class BcvRateService implements IBcvRateService {
 
       return this.cached;
     } catch {
-      return this.buildFallbackResponse(nowMs);
+      return this.cacheAndReturnDegraded(nowMs);
     }
   }
 
-  private buildFallbackResponse(nowMs: number): BcvRateResponse {
+  private cacheAndReturnDegraded(nowMs: number): BcvRateResponse {
+    // Author's anti-vibecoding note: stale-while-revalidate con cooldown de 60s para evitar timeouts repetidos en checkout
     const updatedAt = new Date(nowMs).toISOString();
-    const cachedUntil = new Date(nowMs + this.cacheTtlMs).toISOString();
-    return {
-      currency_pair: 'USD/VES',
-      rate_bs: this.fallbackRate,
-      rounded_decimals: 2,
-      source: 'FALLBACK_ENV',
-      updated_at: updatedAt,
-      cached_until: cachedUntil,
-    };
+    const cachedUntil = new Date(nowMs + this.failureCooldownMs).toISOString();
+
+    const response: BcvRateResponse =
+      this.lastValidLiveRate !== null
+        ? {
+            currency_pair: 'USD/VES',
+            rate_bs: this.lastValidLiveRate,
+            rounded_decimals: 2,
+            source: 'BCV_CACHE_STALE',
+            updated_at: updatedAt,
+            cached_until: cachedUntil,
+          }
+        : {
+            currency_pair: 'USD/VES',
+            rate_bs: this.fallbackRate,
+            rounded_decimals: 2,
+            source: 'FALLBACK_ENV',
+            updated_at: updatedAt,
+            cached_until: cachedUntil,
+          };
+
+    this.cached = response;
+    this.expiresAtMs = nowMs + this.failureCooldownMs;
+    return response;
   }
 }

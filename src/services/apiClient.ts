@@ -69,7 +69,10 @@ export async function fetchLiveBcvRate(): Promise<BcvExchangeRateInfo> {
         currency_pair: 'USD/VES',
         rate_bs: rateBs,
         rounded_decimals: 2,
-        source: data.source === 'BCV_API_LIVE' ? 'BCV_API_LIVE' : 'FALLBACK_ENV',
+        source:
+          data.source === 'BCV_API_LIVE' || data.source === 'BCV_CACHE_STALE'
+            ? data.source
+            : 'FALLBACK_ENV',
         cached_until:
           typeof data.cached_until === 'string'
             ? data.cached_until
@@ -1126,8 +1129,53 @@ export async function fetchLiveTelemetryAnalytics(): Promise<AudienceAnalyticsSu
 export function getAudienceAnalytics(): AudienceAnalyticsSummary {
   const totalViews = eventsStore.reduce((sum, e) => sum + e.viewsCount, 0);
   const totalTicketsSold = eventsStore.reduce((sum, e) => sum + e.soldCount, 0);
-  const paidOrders = ordersStore.filter((o) => o.status === 'paid');
+  const conversionRatePct = Number(
+    Math.min(48.5, ((totalTicketsSold / Math.max(1, totalViews)) * 100)).toFixed(1)
+  );
 
+  // Author's anti-vibecoding note: si el backend responde en vivo con 0 sesiones, no mezclar estado en vivo con el 68/32 estático
+  if (liveTelemetryAnalytics !== null) {
+    if (liveTelemetryAnalytics.total_sessions === 0) {
+      return {
+        totalViews,
+        conversionRatePct,
+        directFansPct: 0,
+        indecisiveBuyersPct: 0,
+        blockedBotsCount: 0,
+        protectedTicketsCount: 0,
+        totalTicketsSold,
+        totalTelemetrySessions: 0,
+        avgRiskScore: 0,
+        avgInferenceLatencyMs: 0,
+        telemetrySource: 'BACKEND_LIVE',
+      };
+    }
+
+    const fans =
+      liveTelemetryAnalytics.profile_distribution?.FAN_DECIDIDO ?? 0;
+    const indecisive =
+      liveTelemetryAnalytics.profile_distribution?.COMPRADOR_INDECISO ?? 0;
+    const directFansPct =
+      fans + indecisive > 0 ? Math.round((fans / (fans + indecisive)) * 100) : 0;
+    const indecisiveBuyersPct = fans + indecisive > 0 ? 100 - directFansPct : 0;
+    const effectiveBlockedBots = liveTelemetryAnalytics.rejected_bots_count;
+
+    return {
+      totalViews,
+      conversionRatePct,
+      directFansPct,
+      indecisiveBuyersPct,
+      blockedBotsCount: effectiveBlockedBots,
+      protectedTicketsCount: effectiveBlockedBots * 4,
+      totalTicketsSold,
+      totalTelemetrySessions: liveTelemetryAnalytics.total_sessions,
+      avgRiskScore: liveTelemetryAnalytics.avg_risk_score,
+      avgInferenceLatencyMs: liveTelemetryAnalytics.avg_inference_latency_ms,
+      telemetrySource: 'BACKEND_LIVE',
+    };
+  }
+
+  const paidOrders = ordersStore.filter((o) => o.status === 'paid');
   const directFansOrders =
     68 +
     paidOrders.filter((o) => o.buyerProfileInternal === 'fan_directo').length;
@@ -1135,41 +1183,17 @@ export function getAudienceAnalytics(): AudienceAnalyticsSummary {
     32 + paidOrders.filter((o) => o.buyerProfileInternal === 'indeciso').length;
   const totalProfiled = Math.max(1, directFansOrders + indecisiveOrders);
 
-  let directFansPct = Math.round((directFansOrders / totalProfiled) * 100);
-  let indecisiveBuyersPct = 100 - directFansPct;
-  let effectiveBlockedBots = blockedBotsCount;
-
-  if (liveTelemetryAnalytics && liveTelemetryAnalytics.total_sessions > 0) {
-    const fans =
-      liveTelemetryAnalytics.profile_distribution?.FAN_DECIDIDO ?? 0;
-    const indecisive =
-      liveTelemetryAnalytics.profile_distribution?.COMPRADOR_INDECISO ?? 0;
-    if (fans + indecisive > 0) {
-      directFansPct = Math.round((fans / (fans + indecisive)) * 100);
-      indecisiveBuyersPct = 100 - directFansPct;
-    }
-    effectiveBlockedBots = liveTelemetryAnalytics.rejected_bots_count;
-  }
-
-  const conversionRatePct = Number(
-    Math.min(48.5, ((totalTicketsSold / Math.max(1, totalViews)) * 100)).toFixed(1)
-  );
+  const directFansPct = Math.round((directFansOrders / totalProfiled) * 100);
+  const indecisiveBuyersPct = 100 - directFansPct;
 
   return {
     totalViews,
     conversionRatePct,
     directFansPct,
     indecisiveBuyersPct,
-    blockedBotsCount: effectiveBlockedBots,
-    protectedTicketsCount: effectiveBlockedBots * 4,
+    blockedBotsCount,
+    protectedTicketsCount: blockedBotsCount * 4,
     totalTicketsSold,
-    ...(liveTelemetryAnalytics
-      ? {
-          totalTelemetrySessions: liveTelemetryAnalytics.total_sessions,
-          avgRiskScore: liveTelemetryAnalytics.avg_risk_score,
-          avgInferenceLatencyMs: liveTelemetryAnalytics.avg_inference_latency_ms,
-          telemetrySource: 'BACKEND_LIVE' as const,
-        }
-      : { telemetrySource: 'MOCK_FALLBACK' as const }),
+    telemetrySource: 'MOCK_FALLBACK',
   };
 }

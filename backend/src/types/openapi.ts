@@ -65,6 +65,7 @@ export interface AiEvaluationDto {
   inference_latency_ms: number;
   model_version?: string;
   inference_engine?: 'ml-random-forest' | 'ts-heuristic-fallback';
+  decision_mode?: 'HYBRID_ML_POLICY_GUARD' | 'TS_HEURISTIC_FALLBACK';
 }
 
 export interface OrderAuthorizationResponseDto {

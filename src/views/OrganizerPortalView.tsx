@@ -869,11 +869,9 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <span className="rounded-xl border border-zinc-700 bg-zinc-900/90 px-3 py-1.5 text-xs font-semibold text-zinc-300">
                 {analytics.telemetrySource === 'BACKEND_LIVE'
-                  ? `Telemetría IA en vivo${
-                      (analytics.totalTelemetrySessions ?? 0) > 0
-                        ? ` · ${analytics.totalTelemetrySessions} sesiones · ${analytics.avgInferenceLatencyMs} ms prom.`
-                        : ''
-                    }`
+                  ? (analytics.totalTelemetrySessions ?? 0) > 0
+                    ? `Telemetría IA en vivo · ${analytics.totalTelemetrySessions} sesiones · ${analytics.avgInferenceLatencyMs} ms prom.`
+                    : 'Telemetría IA en vivo · Esperando primeras sesiones...'
                   : 'Modo Demo Local'}
               </span>
               <span className="rounded-xl border border-emerald-500/30 bg-emerald-500/15 px-3.5 py-1.5 text-xs font-bold text-emerald-300">
@@ -895,6 +893,9 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
               <p className="mt-1 text-xs text-emerald-400">
                 82% desde historias de Instagram
               </p>
+              <p className="mt-1 text-[11px] text-zinc-500">
+                (Métrica de catálogo / proyección B2B)
+              </p>
             </div>
 
             <div className="rounded-3xl border border-zinc-800 bg-zinc-900/90 p-5">
@@ -908,6 +909,9 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
               <p className="mt-1 text-xs text-zinc-400">
                 {analytics.totalTicketsSold} entradas vendidas en total
               </p>
+              <p className="mt-1 text-[11px] text-zinc-500">
+                (Métrica de catálogo / proyección B2B)
+              </p>
             </div>
 
             <div className="rounded-3xl border border-zinc-800 bg-zinc-900/90 p-5">
@@ -915,12 +919,29 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
                 <span>Perfiles de compradores</span>
                 <BarChart3 className="h-4 w-4 text-violet-400" />
               </div>
-              <p className="mt-3 text-2xl font-extrabold text-white">
-                {analytics.directFansPct}% Fans directos
-              </p>
-              <p className="mt-1 text-xs text-zinc-400">
-                {analytics.indecisiveBuyersPct}% Compradores indecisos
-              </p>
+              {analytics.telemetrySource === 'BACKEND_LIVE' &&
+              (analytics.totalTelemetrySessions ?? 0) === 0 ? (
+                <>
+                  <p className="mt-3 text-lg font-bold text-zinc-300">
+                    Esperando primeras sesiones...
+                  </p>
+                  <p className="mt-1 text-xs text-zinc-500">
+                    0% Fans directos · 0% Indecisos (SQLite en vivo)
+                  </p>
+                </>
+              ) : (
+                <>
+                  <p className="mt-3 text-2xl font-extrabold text-white">
+                    {analytics.directFansPct}% Fans directos
+                  </p>
+                  <p className="mt-1 text-xs text-zinc-400">
+                    {analytics.indecisiveBuyersPct}% Compradores indecisos
+                    {analytics.telemetrySource === 'BACKEND_LIVE'
+                      ? ' · (SQLite en vivo)'
+                      : ''}
+                  </p>
+                </>
+              )}
             </div>
 
             <div className="rounded-3xl border border-violet-500/35 bg-gradient-to-br from-violet-950/35 to-zinc-900 p-5">
@@ -934,6 +955,11 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
               <p className="mt-1 text-xs text-emerald-300">
                 {analytics.protectedTicketsCount} entradas protegidas para fans
               </p>
+              {analytics.telemetrySource === 'BACKEND_LIVE' && (
+                <p className="mt-1 text-[11px] text-violet-300/80">
+                  (SQLite en vivo)
+                </p>
+              )}
             </div>
           </div>
 
@@ -1000,6 +1026,9 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
                   <Sparkles className="h-3.5 w-3.5 text-emerald-400" />
                   Sugerencias Comerciales VelozTix Pro
                 </div>
+                <p className="mt-1.5 text-[11px] text-zinc-500">
+                  (Métrica de catálogo / proyección B2B)
+                </p>
                 <h3 className="mt-3 text-lg font-bold text-white">
                   Oportunidades para impulsar tus ventas
                 </h3>

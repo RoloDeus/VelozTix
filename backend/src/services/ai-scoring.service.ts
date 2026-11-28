@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { ProfileTag, Verdict } from '../types/domain.js';
 import { AiEvaluationDto, WebBehaviorTelemetryDto } from '../types/openapi.js';
 
@@ -20,10 +21,11 @@ export interface BehaviorAiServiceOptions {
 }
 
 export class BehaviorAiService implements IBehaviorAiEngine {
+  private static circuitOpenByUrl = new Map<string, number>();
+
   private readonly aiServiceUrl: string;
   private readonly aiTimeoutMs: number;
   private readonly aiInternalToken: string;
-  private circuitOpenUntilMs = 0;
   private readonly circuitCooldownMs = 15_000;
 
   constructor(options: BehaviorAiServiceOptions = {}) {
@@ -33,10 +35,13 @@ export class BehaviorAiService implements IBehaviorAiEngine {
       'http://127.0.0.1:8001'
     ).replace(/\/+$/, '');
     this.aiTimeoutMs = options.aiTimeoutMs ?? (Number(process.env.AI_TIMEOUT_MS) || 60);
-    this.aiInternalToken =
-      options.aiInternalToken ||
-      process.env.AI_INTERNAL_TOKEN ||
-      'vt_internal_ai_token_ucab_2026';
+
+    // Author's anti-vibecoding note: cero secretos literales en código; fail-closed en producción
+    const envToken = options.aiInternalToken || process.env.AI_INTERNAL_TOKEN?.trim();
+    if (process.env.NODE_ENV === 'production' && !envToken) {
+      throw new Error('AI_INTERNAL_TOKEN is required in production (fail-closed).');
+    }
+    this.aiInternalToken = envToken || crypto.randomBytes(24).toString('hex');
   }
 
   async evaluate(
@@ -44,15 +49,16 @@ export class BehaviorAiService implements IBehaviorAiEngine {
     context?: AiEvaluationContext
   ): Promise<AiEvaluationDto> {
     const startTime = performance.now();
+    const openUntil = BehaviorAiService.circuitOpenByUrl.get(this.aiServiceUrl) ?? 0;
 
-    if (Date.now() >= this.circuitOpenUntilMs && this.aiServiceUrl) {
+    if (Date.now() >= openUntil && this.aiServiceUrl) {
       const mlResult = await this.tryRemoteMlInference(telemetry, context, startTime);
       if (mlResult) {
         return mlResult;
       }
     }
 
-    return this.evaluateWithTsHeuristicFallback(telemetry, startTime);
+    return this.evaluateWithTsHeuristicFallback(telemetry, context, startTime);
   }
 
   private async tryRemoteMlInference(
@@ -86,7 +92,10 @@ export class BehaviorAiService implements IBehaviorAiEngine {
       });
 
       if (!res.ok) {
-        this.circuitOpenUntilMs = Date.now() + this.circuitCooldownMs;
+        BehaviorAiService.circuitOpenByUrl.set(
+          this.aiServiceUrl,
+          Date.now() + this.circuitCooldownMs
+        );
         return null;
       }
 
@@ -96,7 +105,10 @@ export class BehaviorAiService implements IBehaviorAiEngine {
         typeof data.risk_score !== 'number' ||
         !data.profile_tag
       ) {
-        this.circuitOpenUntilMs = Date.now() + this.circuitCooldownMs;
+        BehaviorAiService.circuitOpenByUrl.set(
+          this.aiServiceUrl,
+          Date.now() + this.circuitCooldownMs
+        );
         return null;
       }
 
@@ -108,15 +120,20 @@ export class BehaviorAiService implements IBehaviorAiEngine {
         inference_latency_ms: data.inference_latency_ms ?? elapsedMs,
         model_version: data.model_version || '1.0.0',
         inference_engine: 'ml-random-forest',
+        decision_mode: data.decision_mode || 'HYBRID_ML_POLICY_GUARD',
       };
     } catch {
-      this.circuitOpenUntilMs = Date.now() + this.circuitCooldownMs;
+      BehaviorAiService.circuitOpenByUrl.set(
+        this.aiServiceUrl,
+        Date.now() + this.circuitCooldownMs
+      );
       return null;
     }
   }
 
   private evaluateWithTsHeuristicFallback(
     telemetry: WebBehaviorTelemetryDto,
+    context: AiEvaluationContext | undefined,
     startTime: number
   ): AiEvaluationDto {
     const {
@@ -130,6 +147,8 @@ export class BehaviorAiService implements IBehaviorAiEngine {
 
     const linearity = keystroke_dynamics?.cursor_linearity_index ?? 0.3;
     const avgFlight = keystroke_dynamics?.avg_flight_time_ms ?? 120;
+    const ipReqFreq =
+      context?.ipRequestFrequency5m ?? telemetry.ip_request_frequency_5m ?? 1;
 
     // Directiva técnica de detección antifraude:
     // Bot si checkout_fill_time_ms < 800 O (copy_paste_flag == true con cursor_linearity_index > 0.8)
@@ -147,6 +166,7 @@ export class BehaviorAiService implements IBehaviorAiEngine {
       if (scroll_depth > 20) score -= 0.03;
       if (avgFlight >= 60 && avgFlight <= 350) score -= 0.03;
       if (dwell_time < 3000) score += 0.2;
+      if (ipReqFreq >= 8) score += 0.25;
     }
 
     const normalizedScore = Number(Math.min(0.99, Math.max(0.02, score)).toFixed(2));
@@ -171,6 +191,7 @@ export class BehaviorAiService implements IBehaviorAiEngine {
       inference_latency_ms: elapsedMs,
       model_version: 'heuristic-v1',
       inference_engine: 'ts-heuristic-fallback',
+      decision_mode: 'TS_HEURISTIC_FALLBACK',
     };
   }
 }

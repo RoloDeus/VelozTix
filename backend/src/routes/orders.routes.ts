@@ -31,7 +31,17 @@ export function createOrdersRouter(
           return;
         }
 
-        const result = await orderService.authorizeOrder(dto);
+        const forwardedFor = req.headers['x-forwarded-for'];
+        const rawForwarded = Array.isArray(forwardedFor)
+          ? forwardedFor[0]
+          : forwardedFor;
+        const clientIp =
+          (typeof rawForwarded === 'string' && rawForwarded.split(',')[0]?.trim()) ||
+          req.ip ||
+          req.socket?.remoteAddress ||
+          'unknown';
+
+        const result = await orderService.authorizeOrder(dto, clientIp);
         if (result.success) {
           res.status(201).json(result.response);
           return;

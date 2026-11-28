@@ -65,7 +65,8 @@ export class OrderService {
   }
 
   async authorizeOrder(
-    dto: OrderAuthorizationRequestDto
+    dto: OrderAuthorizationRequestDto,
+    clientIp = 'unknown'
   ): Promise<
     | { success: true; response: OrderAuthorizationResponseDto }
     | { success: false; status: 403; response: FraudRejectionResponseDto }
@@ -151,10 +152,13 @@ export class OrderService {
     });
 
     // 4. AI Telemetry Evaluation (< 80 ms)
+    // Author's anti-vibecoding note: contabilizar ráfaga real en ventana deslizante de 300s antes de inferir
     const sessionId = `ses_${crypto.randomUUID()}`;
+    const rateKey = `rate:5m:${clientIp}:${dto.telemetry.device_fingerprint || 'unknown'}`;
+    const requestFrequency5m = this.redis.incrementRequestFrequency5m(rateKey, 300);
     const aiEval = await this.aiEngine.evaluate(dto.telemetry, {
       customerHash,
-      ipRequestFrequency5m: dto.telemetry.ip_request_frequency_5m ?? 1,
+      ipRequestFrequency5m: requestFrequency5m,
     });
 
     this.telemetryRepo.insert({

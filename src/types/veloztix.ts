@@ -77,7 +77,7 @@ export interface BcvExchangeRateInfo {
   currency_pair: 'USD/VES';
   rate_bs: number;
   rounded_decimals: 2;
-  source: 'BCV_API_LIVE' | 'FALLBACK_ENV';
+  source: 'BCV_API_LIVE' | 'BCV_CACHE_STALE' | 'FALLBACK_ENV';
   cached_until: string;
 }
 
