@@ -49,4 +49,3 @@ export class Iso8583SwitchSimulator implements IIsoSwitchGateway {
     };
   }
 }
-

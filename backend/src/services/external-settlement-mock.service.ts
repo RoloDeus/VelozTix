@@ -1,7 +1,7 @@
 /**
  * [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]
- * Simulador propio de reportes de liquidación de InstaPago para el motor de conciliación de 3 vías (Equipo 3).
- * Emula el contrato de mediación sin utilizar endpoints privados de la API real de InstaPago.
+ * Simulador propio de reportes de liquidación de InstaPago para conciliación contable de 3 vías.
+ * Emula el contrato de mediación sin utilizar endpoints privados de la API real.
  */
 export interface ExternalSettlementRecord {
   order_id: string;
@@ -12,6 +12,7 @@ export interface ExternalSettlementRecord {
   amount_bs: number;
   status: 'SETTLED' | 'REJECTED';
   bank_code?: string;
+  gateway_provider?: string;
   paid_at?: string;
   settled_at?: string;
 }
@@ -22,6 +23,8 @@ export class ExternalSettlementMockService {
   recordSettlement(record: ExternalSettlementRecord): void {
     const normalized: ExternalSettlementRecord = {
       ...record,
+      gateway_provider:
+        record.gateway_provider || '[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]',
       de37_rrn: record.de37_rrn || record.rrn || '',
       rrn: record.rrn || record.de37_rrn || '',
       paid_at: record.paid_at || record.settled_at || new Date().toISOString(),

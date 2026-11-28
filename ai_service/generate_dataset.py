@@ -3,7 +3,7 @@
 VelozTix — Generador del Dataset Sintético Estructurado de Telemetría Web Anonimizada
 =====================================================================================
 Cátedra: Desarrollo de Software Fintech (UCAB)
-Equipo A: Rolando Rodrigo Varela, Jesús Acosta, Leonel Rojas (Responsable IA)
+Equipo 3: Rolando Rodrigo Varela, Jesús Acosta, Leonel Rojas (Responsable IA)
 
 Genera un volumen de 2,500 muestras sintéticas realistas basadas en las 4 categorías
 de telemetría del Documento de Concepto (Sección 5):
@@ -33,13 +33,14 @@ import csv
 import hashlib
 import json
 import math
+import os
 import random
 from pathlib import Path
 from typing import Dict, List, Any
 
 SEED = 20261107
 TOTAL_SAMPLES = 2500
-PRIVACY_SALT = "veloztix_ucab_fintech_privacy_salt_2026"
+PRIVACY_SALT = os.getenv("PII_HASH_SALT", "veloztix_sandbox_dataset_salt_2026")
 
 NUMERIC_FEATURES = [
     "dwell_time",
@@ -312,7 +313,12 @@ def main() -> None:
         "anonymization_scheme": {
             "customer_hash": "SHA-256(PRIVACY_SALT + national_id) prefixed with chash_",
             "device_fingerprint": "SHA-256(PRIVACY_SALT + browser_canvas_ua) prefixed with dfp_",
-            "regulatory_alignment": ["SUDEBAN 12441", "SUDEBAN 12221", "Privacy by Design"],
+            "regulatory_alignment": [
+                "SUDEBAN Res. 641.10",
+                "SUDEBAN Res. 001-21",
+                "PCI-DSS v4.0",
+                "Privacy by Design",
+            ],
         },
         "feature_statistics": stats,
     }

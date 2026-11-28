@@ -1,9 +1,9 @@
 # VelozTix — Boletería Comercial con Pago Móvil Instantáneo y QR Digital
 
 **Cátedra:** Desarrollo de Software Fintech (Universidad Católica Andrés Bello - UCAB)  
-**Proyecto:** Plataforma de Boletería y Mediador Comercial con Conciliación ISO 8583, Simulador Propio de InstaPago y Bóveda PII  
-**Equipo 3:** Rolando Rodrigo Varela · Jesús Acosta · Leonel Rojas  
-**Marco Normativo:** SUDEBAN 641.10 y 001-21 · PCI-DSS v4.0 (Alcance Delegador)  
+**Proyecto:** Plataforma de Boletería y Mediador Comercial con Conciliación ISO 8583, Simulador Propio de InstaPago y Bóveda PII<br>
+**Equipo 3:** Rolando Rodrigo Varela · Jesús Acosta · Leonel Rojas<br>
+**Marco Normativo:** SUDEBAN 641.10 y 001-21 · PCI-DSS v4.0 (Alcance Delegador)
 
 ---
 
@@ -93,7 +93,7 @@ El backend adopta un diseño limpio, modular e impulsado por inyección de depen
 * **`MERCHANTS`:** Comercios organizadores asociados, credenciales bancarias para Pago Móvil (banco, RIF enmascarado, teléfono enmascarado) y comisiones pactadas (4.5%).
 * **`ORDERS`:** Maestro de órdenes comerciales con trazabilidad ISO 8583 (DE11 STAN, DE37 RRN, DE38 Auth Code), estado transaccional (`AUTHORIZED`, `SETTLED`, `RECONCILED`, `REVERSED`, `REFUND_PENDING`) y referencia de pago bancario.
 * **`TICKETS`:** Boletos emitidos individualmente con UUID único, nonce aleatorio y token QR JWT firmado sin datos personales.
-* **`AUDIT_LEDGER`:** Libro contable inmutable para cumplimiento normativo (**SUDEBAN 641.10 y 001-21**, junto con **PCI-DSS v4.0** en alcance delegador), registrando cada transición (`AUTHORIZED`, `CAPTURED`, `REVERSED`, `RECONCILED`, `REVOKED`, `ANOMALY`).
+* **`AUDIT_LEDGER`:** Libro contable inmutable para cumplimiento normativo (**SUDEBAN Res. 641.10 / Res. 001-21**, junto con **PCI-DSS v4.0** en alcance delegador), registrando cada transición (`AUTHORIZED`, `CAPTURED`, `REVERSED`, `RECONCILED`, `REVOKED`, `ANOMALY`).
 * **`BUYERS_PII_VAULT`:** Bóveda aislada que almacena la cédula, teléfono y correo electrónico cifrados con `AES-256-GCM` bajo clave maestra criptográfica, indexada exclusivamente por `customer_hash`.
 
 ### Simulador de Redis en Memoria (`InMemoryRedisService`)
@@ -131,14 +131,14 @@ En cumplimiento de las directivas de seguridad bancaria y comercio electrónico 
 | :--- | :---: | :--- |
 | `/api/v1/orders/authorize` | `POST` | Valida telemetría (< 80 ms), bloquea bots (`REJECT_BOT` 403), reserva stock con TTL estandarizado de **300s (05:00 min)**, genera traza ISO 8583 MTI 0100/0110 vía simulador propio de InstaPago y emite QR dinámico firmado. Requiere header `Idempotency-Key`. |
 | `/api/v1/orders/{order_id}/status` | `GET` | Consulta estado en tiempo real. Retorna `ticket_qr` como `null` en `AUTHORIZED`, y entrega el JWT firmado cuando el estado es `SETTLED` o `RECONCILED`. |
-| `/api/v1/webhooks/pago-movil` | `POST` | Webhook de **InstaPago** (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`). Valida firma `X-Signature` HMAC-SHA256 sobre `req.rawBody` (401 si falla) e idempotencia (< 15 ms). Procesa `payment.captured` (MTI 0200) o `payment.failed` (MTI 0400). |
+| `/api/v1/webhooks/pago-movil` | `POST` | Webhook simulado de InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`). Valida firma `X-Signature` HMAC-SHA256 sobre `req.rawBody` (401 si falla) e idempotencia (< 15 ms). Procesa `payment.captured` (MTI 0200) o `payment.failed` (MTI 0400). |
 | `/api/v1/settlements/reconcile` | `POST` | Motor de conciliación contable de 3 vías contra el reporte simulado de liquidación de InstaPago. |
-| `/api/v1/sandbox/trigger-webhook` | `POST` | Disparador de pruebas seguro del lado del servidor (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`) para emular confirmaciones sin filtrar secretos ni llamar endpoints privados reales de InstaPago. |
-| `/settlements/report` | `GET` | Simulador propio del reporte de liquidación de InstaPago. |
+| `/api/v1/sandbox/trigger-webhook` | `POST` | Disparador de pruebas seguro del lado del servidor que emula confirmaciones sin filtrar secretos ni llamar endpoints privados reales de InstaPago. |
+| `/settlements/report` | `GET` | Simulador propio del reporte de liquidación de InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`). |
 
 ### Lógica del Motor de Conciliación (Worker de 3 Vías)
 * **Caso A (Matched):** Orden en `SETTLED` que coincide por `order_id`, `payment_reference` o `de37_rrn` con el mismo monto en el reporte simulado de InstaPago. Pasa a estado **`RECONCILED`**.
-* **Caso B (Auto-reparación / Webhook Perdido de InstaPago):** Pago registrado en el reporte de InstaPago pero la orden quedó en `AUTHORIZED` o `REVERSED` debido a falla en la entrega del webhook. El motor verifica stock:
+* **Caso B (Auto-reparación / Webhook Perdido):** Pago registrado en el reporte simulado de InstaPago pero la orden quedó en `AUTHORIZED` o `REVERSED` debido a falla en la entrega del webhook. El motor verifica stock:
   * Si hay inventario disponible, emite los boletos automáticamente y pasa la orden a **`RECONCILED`**.
   * Si el evento ya se agotó (`SOLD_OUT`), marca la orden como **`REFUND_PENDING`** y genera una alerta contable para evitar sobreventa.
 * **Caso C (Revocación Inmediata / Fraude):** Orden con boletos emitidos en `SETTLED` pero sin ningún respaldo de cobro en el reporte simulado de InstaPago. Los boletos se revocan inmediatamente a estado **`REVOKED`** y se audita la discrepancia.
@@ -155,10 +155,10 @@ Ubicada en `backend/tests/certification.test.ts`, valida los 10 casos de prueba 
 * **TC-04:** Rechazo de webhook por firma HMAC corrupta o ausente (HTTP 401 Unauthorized `INVALID_SIGNATURE`).
 * **TC-05:** Idempotencia ante webhook duplicado con misma `Idempotency-Key` (HTTP 200 `already_processed` en < 15 ms).
 * **TC-06:** Reverso automático ante expiración de los 300s de TTL (Orden pasa a `REVERSED` y libera el stock).
-* **TC-07:** Reverso por rechazo bancario externo `payment.failed` (HTTP 200 `reversed`, libera stock).
+* **TC-07:** Reverso por rechazo en `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]` `payment.failed` (HTTP 200 `reversed`, libera stock).
 * **TC-08:** Webhook tardío o monto discrepante (HTTP 200 `acknowledge_with_internal_alert`, auditoría de anomalía).
 * **TC-09:** Conciliación Caso B / Auto-reparación (Emite boletos si hay cupo ante caída del webhook).
-* **TC-10:** Conciliación Caso C / Discrepancia crítica (Revocación inmediata a `REVOKED` sin cobro externo).
+* **TC-10:** Conciliación Caso C / Discrepancia crítica (Revocación inmediata a `REVOKED` sin cobro en `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`).
 
 ---
 
@@ -244,11 +244,25 @@ npm run dev:backend
 npm run dev
 ```
 
-### 4. Ejecutar la Suite de Pruebas Automatizadas
-Ejecuta la suite completa de 29 pruebas (incluyendo los 10 casos de certificación técnica TC-01 a TC-10 y las pruebas de seguridad financiera Zero-Trust):
+### 4. Ejecutar la Suite de Pruebas Automatizadas y Seguridad (DAST)
+Ejecuta la suite completa de 29 pruebas (incluyendo los 10 casos de certificación técnica TC-01 a TC-10 y las pruebas de seguridad financiera Zero-Trust), además de la suite DAST HTTP:
 ```bash
 npm run test:backend
+npm run test:security
 ```
+
+---
+
+## 7.1. Pipeline DevSecOps y Seguridad (Equipo 3 · SUDEBAN Res. 641.10 / Res. 001-21 · PCI-DSS v4.0)
+
+El repositorio integra un pipeline CI/CD DevSecOps completo en [`.github/workflows/devsecops.yml`](.github/workflows/devsecops.yml) con 5 controles automatizados:
+1. **Secret Scanning:** Gitleaks CLI sobre todo el historial Git (`.gitleaks.toml`).
+2. **Build & Tests:** Compilación TypeScript/Vite en Node.js 22 (`node:sqlite`), 29 pruebas backend y suite Python IA.
+3. **SAST:** Semgrep CLI (`p/owasp-top-ten`, `p/typescript`, `p/python`, `p/secrets`).
+4. **SCA:** Trivy FS + `npm audit` + `pip-audit`.
+5. **DAST:** Suite automatizada `npm run test:security` + OWASP ZAP Baseline Scan contra el servidor vivo en `0.0.0.0:8000`.
+
+Consulta la documentación detallada, controles de hardening y registro de hallazgos en [`docs/SECURITY_DEVSECOPS.md`](docs/SECURITY_DEVSECOPS.md).
 
 ### 5. Ejecutar el Benchmark de Rendimiento y KPIs
 Ejecuta el benchmark transaccional de 200 operaciones y genera el archivo `kpi_results.json`:

@@ -4,7 +4,7 @@ Suite de Pruebas Automatizadas del Motor de IA (Baseline + Dataset Sintético + 
 =======================================================================================
 Verifica:
   1. Existencia, volumen (2,500 muestras) y normalización Min-Max/Z-Score del Dataset Sintético.
-  2. Anonimización estricta de `customer_hash` y `device_fingerprint` (SUDEBAN 12441 / 12221).
+  2. Anonimización estricta de `customer_hash` y `device_fingerprint` (SUDEBAN Res. 641.10 / Res. 001-21).
   3. Métricas del Algoritmo Baseline (Random Forest + Isolation Forest): Accuracy >= 95%, F1 >= 95%, SLA < 80 ms.
   4. Clasificación de los 4 arquetipos: FAN_DECIDIDO, COMPRADOR_INDECISO, BOT_AUTOFILL y SCALPER_MASIVO.
 """

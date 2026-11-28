@@ -2,7 +2,7 @@
   "name": "veloztix-frontend",
   "private": true,
   "version": "0.2.0",
-  "description": "VelozTix - Plataforma de Boletería Comercial, Escudo de Privacidad y Módulo de Telemetría IA en Tiempo Real (Entrega 3 - Equipo 3)",
+  "description": "VelozTix - Plataforma de Boletería Comercial, Escudo de Privacidad y Módulo de Telemetría IA en Tiempo Real (Sesión 3 - Equipo 3)",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,6 +11,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "test:backend": "npm --prefix backend run test",
+    "test:security": "npm --prefix backend run test:security",
     "backend:test": "npm --prefix backend run test",
     "backend:test:cert": "npm --prefix backend run test:cert",
     "backend:dev": "npm --prefix backend run dev",

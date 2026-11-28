@@ -17,8 +17,9 @@
     "customer_hash": "SHA-256(PRIVACY_SALT + national_id) prefixed with chash_",
     "device_fingerprint": "SHA-256(PRIVACY_SALT + browser_canvas_ua) prefixed with dfp_",
     "regulatory_alignment": [
-      "SUDEBAN 12441",
-      "SUDEBAN 12221",
+      "SUDEBAN Res. 641.10",
+      "SUDEBAN Res. 001-21",
+      "PCI-DSS v4.0",
       "Privacy by Design"
     ]
   },

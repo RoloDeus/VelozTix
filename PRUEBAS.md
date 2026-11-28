@@ -130,7 +130,7 @@ npm run ai:serve
 * **Qué significa:** Cumple la directiva de seguridad financiera: **jamás sobre-vender el aforo físico**. En lugar de emitir un boleto inválido, marca la orden para devolución de dinero (`REFUND_PENDING`) y alerta al administrador.
 
 #### 14. Conciliación Caso C (Revocación Inmediata): Anulación de boletos sin respaldo
-* **Qué hace:** Detecta órdenes que figuran como pagadas en el sistema pero que no aparecen en el extracto simulado de **InstaPago** (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`).
+* **Qué hace:** Detecta órdenes que figuran como pagadas en el sistema pero que no aparecen en el extracto simulado de InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`).
 * **Qué significa:** Previene fraudes por inyecciones espurias o pagos no compensados: revoca los boletos de inmediato a estado **`REVOKED`**, impidiendo el acceso al evento.
 
 #### 15. Registro automático en mock y consulta de reporte en `GET /settlements/report`
@@ -306,4 +306,3 @@ npm run dev:all
 ---
 
 *Documento técnico de calidad y pruebas — VelozTix — Equipo 3 (Cátedra de Desarrollo de Software Fintech, UCAB).*
-

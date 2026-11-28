@@ -253,7 +253,7 @@ export class WebhookService {
       nowIso
     );
 
-    // Registro automático en Captura para conciliación con InstaPago [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]
+    // Registro automático en Captura para conciliación con [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]
     if (this.externalMockService) {
       this.externalMockService.recordSettlement({
         order_id: order.order_id,
@@ -292,7 +292,7 @@ export class WebhookService {
       });
     }
 
-    // Insert into immutable AUDIT_LEDGER (SUDEBAN 641.10/001-21)
+    // Insert into immutable AUDIT_LEDGER (SUDEBAN Res. 641.10 / Res. 001-21)
     const auditTraceId = `aud_cap_${crypto.randomBytes(4).toString('hex')}`;
     this.auditRepo.insert({
       audit_trace_id: auditTraceId,
@@ -330,4 +330,3 @@ export class WebhookService {
     return { success: true, response };
   }
 }
-

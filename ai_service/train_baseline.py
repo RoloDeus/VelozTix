@@ -3,7 +3,7 @@
 VelozTix — Algoritmo Baseline Funcional (Random Forest + Isolation Forest)
 ==========================================================================
 Cátedra: Desarrollo de Software Fintech (UCAB)
-Equipo A: Rolando Rodrigo Varela, Jesús Acosta, Leonel Rojas (Responsable IA)
+Equipo 3: Rolando Rodrigo Varela, Jesús Acosta, Leonel Rojas (Responsable IA)
 
 Implementa el entrenamiento, evaluación y exportación del Modelo Baseline Híbrido
 de Clasificación y Scoring para:
@@ -411,7 +411,7 @@ def main() -> None:
         "model_name": "VelozTix Hybrid Anti-Bot & Anti-Scalping Baseline (RandomForest + IsolationForest)",
         "model_version": "1.0.0-baseline",
         "trained_at": "2026-11-07T17:25:00Z",
-        "author": "Leonel Rojas (Equipo A - UCAB)",
+        "author": "Leonel Rojas (Equipo 3 - UCAB)",
         "features": FEATURES,
         "decision_threshold": 0.85,
         "sla_max_latency_ms": 80.0,

@@ -119,13 +119,13 @@ CREATE TABLE IF NOT EXISTS SETTLEMENT_REPORTS (
 CREATE TRIGGER IF NOT EXISTS trg_audit_ledger_no_update
 BEFORE UPDATE ON AUDIT_LEDGER
 BEGIN
-  SELECT RAISE(ABORT, 'AUDIT_LEDGER is immutable: updates prohibited by SUDEBAN 641.10/001-21');
+  SELECT RAISE(ABORT, 'AUDIT_LEDGER is immutable: updates prohibited by SUDEBAN Res. 641.10 / Res. 001-21');
 END;
 
 CREATE TRIGGER IF NOT EXISTS trg_audit_ledger_no_delete
 BEFORE DELETE ON AUDIT_LEDGER
 BEGIN
-  SELECT RAISE(ABORT, 'AUDIT_LEDGER is immutable: deletes prohibited by SUDEBAN 641.10/001-21');
+  SELECT RAISE(ABORT, 'AUDIT_LEDGER is immutable: deletes prohibited by SUDEBAN Res. 641.10 / Res. 001-21');
 END;
 
 -- Indexes for performance
@@ -135,4 +135,3 @@ CREATE INDEX IF NOT EXISTS idx_orders_rrn ON ORDERS(de37_rrn);
 CREATE INDEX IF NOT EXISTS idx_tickets_order ON TICKETS(order_id);
 CREATE INDEX IF NOT EXISTS idx_audit_order ON AUDIT_LEDGER(order_id);
 `;
-

@@ -36,7 +36,9 @@ export class PrivacyCryptoService {
   // ==========================================
   encryptGcm(plainText: string): string {
     const iv = crypto.randomBytes(12); // 96-bit IV recommended for GCM
-    const cipher = crypto.createCipheriv('aes-256-gcm', this.masterKey, iv);
+    const cipher = crypto.createCipheriv('aes-256-gcm', this.masterKey, iv, {
+      authTagLength: 16,
+    });
     const encrypted = Buffer.concat([
       cipher.update(plainText, 'utf8'),
       cipher.final(),
@@ -55,9 +57,14 @@ export class PrivacyCryptoService {
     const [ivHex, tagHex, cipherHex] = parts;
     const iv = Buffer.from(ivHex, 'hex');
     const tag = Buffer.from(tagHex, 'hex');
+    if (tag.length !== 16) {
+      throw new Error('Invalid GCM authentication tag length');
+    }
     const encrypted = Buffer.from(cipherHex, 'hex');
 
-    const decipher = crypto.createDecipheriv('aes-256-gcm', this.masterKey, iv);
+    const decipher = crypto.createDecipheriv('aes-256-gcm', this.masterKey, iv, {
+      authTagLength: 16,
+    });
     decipher.setAuthTag(tag);
     const decrypted = Buffer.concat([
       decipher.update(encrypted),

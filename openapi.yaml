@@ -6,8 +6,8 @@ info:
     Contrato OpenAPI 3.0 para **VelozTix**, plataforma mediadora de boletería con orden de pago por QR dinámico (Pago Móvil) y Motor Comercializable de IA para Detección de Fraude y Analítica de Comportamiento en Tiempo Real (< 80 ms).
     
     ### Lineamientos de Arquitectura y Cumplimiento:
-    * **Rol Estricto de Mediador Comercial:** VelozTix no capta fondos ni procesa credenciales bancarias o claves C2P. Toda validación financiera es delegada a **InstaPago** mediante un **simulador propio (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`)** que emula el contrato de mediación con mensajería mapeada a **ISO 8583**, sin utilizar endpoints privados de la API real de InstaPago.
-    * **Privacy by Design (PCI-DSS v4.0 Delegador & SUDEBAN 641.10 y 001-21):** Los datos identificatorios del comprador (PII) viajan bajo TLS 1.3, se cifran en reposo con AES-256 en la bóveda y se seudonimizan mediante `customer_hash` (SHA-256 con sal) antes de ser evaluados por el microservicio de IA.
+    * **Rol Estricto de Mediador Comercial:** VelozTix no capta fondos ni procesa credenciales bancarias o claves C2P. Toda validación financiera es delegada al simulador propio de InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`), que emula el contrato de mediación mediante mensajería **ISO 8583** sin utilizar endpoints privados de la API real.
+    * **Privacy by Design (PCI-DSS v4.0 Delegador & SUDEBAN Res. 641.10 / Res. 001-21):** Los datos identificatorios del comprador (PII) viajan bajo TLS 1.3, se cifran en reposo con AES-256 en la bóveda y se seudonimizan mediante `customer_hash` (SHA-256 con sal) antes de ser evaluados por el microservicio de IA.
     * **Idempotencia Transaccional:** Soporte nativo de `Idempotency-Key` en creación de órdenes y recepción de webhooks para evitar cobros duplicados, doble bloqueo de stock o múltiples emisiones de boletos.
   contact:
     name: Equipo 3 - Desarrollo de Software Fintech (UCAB)
@@ -23,7 +23,7 @@ tags:
   - name: Orders
     description: Orquestación del ciclo de vida de la orden de entrada (Autorización, QR Dinámico con TTL 300s / 05:00 min y Consulta de Estatus).
   - name: Webhooks
-    description: Recepción asíncrona de confirmaciones de cobro Pago Móvil desde InstaPago ([SIMULADO - SANDBOX ACADÉMICO INSTAPAGO] - Captura).
+    description: Recepción asíncrona de confirmaciones de cobro Pago Móvil desde el simulador propio de InstaPago ([SIMULADO - SANDBOX ACADÉMICO INSTAPAGO] - Captura).
 
 paths:
   /api/v1/orders/authorize:
@@ -35,7 +35,7 @@ paths:
         Recibe los datos del comprador junto con el vector de telemetría web capturado en el Front-end.
         1. Cifra el PII en bóveda (AES-256) y genera el `customer_hash` irreversible (SHA-256 + sal).
         2. Evalúa el comportamiento en el Motor de IA (< 80 ms) sin exponer PII.
-        3. Si el veredicto es `APPROVE`, bloquea temporalmente el stock en memoria (TTL estandarizado: 300 segundos / 05:00 min), solicita autorización al simulador propio de InstaPago (**ISO 8583 MTI 0100 / 0110**) y ensambla el QR dinámico de Pago Móvil firmado criptográficamente.
+        3. Si el veredicto es `APPROVE`, bloquea temporalmente el stock en memoria (TTL estandarizado: 300 segundos / 05:00 min), solicita autorización al simulador propio de InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`, ISO 8583 MTI 0100 / 0110) y ensambla el QR dinámico de Pago Móvil firmado criptográficamente.
       operationId: authorizeOrder
       security:
         - BearerAuth: []
@@ -118,12 +118,12 @@ paths:
     post:
       tags:
         - Webhooks
-      summary: Webhook de confirmación y captura de Pago Móvil desde InstaPago ([SIMULADO - SANDBOX ACADÉMICO INSTAPAGO])
+      summary: Webhook simulado de confirmación y captura de Pago Móvil de InstaPago ([SIMULADO - SANDBOX ACADÉMICO INSTAPAGO])
       description: |
-        Endpoint receptor de notificaciones asíncronas enviadas por el simulador propio de **InstaPago** (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`) cuando el comprador ejecuta el Pago Móvil desde su aplicación bancaria (o cuando ocurre un rechazo). Emula el contrato de mediación sin utilizar endpoints privados de la API real de InstaPago.
+        Endpoint receptor de notificaciones asíncronas enviadas por el simulador propio de InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`) cuando el comprador ejecuta el Pago Móvil desde su aplicación bancaria (o cuando ocurre un rechazo). Emula el contrato de mediación sin utilizar endpoints privados de la API real.
         * Valida autenticidad mediante firma criptográfica `HMAC-SHA256(payload, secret)` en el header `X-Signature`.
         * Verifica idempotencia mediante `Idempotency-Key` (`X-Idempotency-Key`) y `payment_reference` (`DE37` RRN) para descartar reintentos duplicados.
-        * Si la orden está vigente (`HOLD` / `PENDING_PAYMENT`, dentro del TTL de 300s / 05:00 min) y el monto en Bs coincide, asienta la transacción (`SETTLED` / `CAPTURED`), guarda la traza inmutable (SUDEBAN 641.10 y 001-21) y emite el boleto digital firmado (`HMAC/JWT`).
+        * Si la orden está vigente (`HOLD` / `PENDING_PAYMENT`, dentro del TTL de 300s / 05:00 min) y el monto en Bs coincide, asienta la transacción (`SETTLED` / `CAPTURED`), guarda la traza inmutable (SUDEBAN Res. 641.10 / Res. 001-21) y emite el boleto digital firmado (`HMAC/JWT`).
       operationId: handlePagoMovilWebhook
       security:
         - WebhookSignatureAuth: []
@@ -186,7 +186,7 @@ components:
       name: X-Idempotency-Key
       in: header
       required: false
-      description: Alias de soporte para notificaciones de InstaPago que envían la llave de idempotencia bajo el prefijo `X-Idempotency-Key`.
+      description: Alias de soporte para notificaciones del simulador de InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`) que envían la llave de idempotencia bajo el prefijo `X-Idempotency-Key`.
       schema:
         type: string
         format: uuid
@@ -484,7 +484,7 @@ components:
           example: "Orden rechazada por políticas de seguridad: se detectó patrón de automatización o acaparamiento de entradas (scalping)."
         audit_trace_id:
           type: string
-          description: Identificador de la traza de auditoría registrada según normativas SUDEBAN 641.10 y 001-21.
+          description: Identificador de la traza de auditoría registrada según SUDEBAN Res. 641.10 / Res. 001-21.
           example: "aud_rej_7741290"
 
     OrderStatusResponse:
@@ -633,7 +633,7 @@ components:
           example: "tkt_vz_551209"
         audit_trace_id:
           type: string
-          description: Identificador de la traza inmutable insertada en el Ledger de Auditoría (SUDEBAN 641.10 / 001-21).
+          description: Identificador de la traza inmutable insertada en el Ledger de Auditoría (SUDEBAN Res. 641.10 / Res. 001-21).
           example: "aud_cap_9981234"
 
     ErrorResponse:

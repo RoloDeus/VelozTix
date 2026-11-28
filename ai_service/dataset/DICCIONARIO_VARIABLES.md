@@ -2,13 +2,13 @@
 **Proyecto:** VelozTix — Mediador Comercial de Boletería y Motor Comercializable de IA (VelozTix Behavior & Fraud Intelligence)  
 **Cátedra:** Desarrollo de Software Fintech (UCAB) — Prof. José Leonardo González Villanueva  
 **Entregable 6:** Baseline de IA y Dataset Sintético Estructurado  
-**Responsable:** Leonel Rojas · Equipo A (Rolando Rodrigo Varela, Jesús Acosta, Leonel Rojas)
+**Responsable:** Leonel Rojas · Equipo 3 (Rolando Rodrigo Varela, Jesús Acosta, Leonel Rojas)
 
 ---
 
 ## 1. Resumen del Dataset Sintético Estructurado
 
-El dataset sintético ha sido diseñado siguiendo las **4 categorías de telemetría ética y anonimizada** definidas en la **Sección 5 del Documento de Concepto** de VelozTix, garantizando cero exposición de datos personales identificables (PII) en estricto cumplimiento de las normativas **SUDEBAN 12441 y 12221** y el principio de *Privacy by Design*.
+El dataset sintético ha sido diseñado siguiendo las **4 categorías de telemetría ética y anonimizada** definidas en la **Sección 5 del Documento de Concepto** de VelozTix, garantizando cero exposición de datos personales identificables (PII) en estricto cumplimiento de las normativas **SUDEBAN Res. 641.10 y Res. 001-21**, **PCI-DSS v4.0** y el principio de *Privacy by Design*.
 
 * **Volumen total de muestras:** `2,500` sesiones estructuradas (`2,000` de entrenamiento / `500` de evaluación).
 * **Archivos generados en `ai_service/dataset/`:**

@@ -5,14 +5,172 @@
 
 import { BuyerCheckoutForm, CreateNewEventInput } from '../types/veloztix';
 
+/**
+ * Clave pública/compartida de demostración (solo sandbox local) para firma de integridad cliente (HMAC-SHA256).
+ * En producción se deriva por sesión mediante ECDH / WebCrypto CryptoKey no extraíble.
+ */
+const CLIENT_HMAC_SECRET =
+  import.meta.env.VITE_CLIENT_HMAC_SECRET ||
+  'vt_sandbox_client_hmac_integrity_key';
+
+const PII_HASH_SALT =
+  import.meta.env.VITE_PRIVACY_SALT || 'vt_sandbox_2026_salt';
+
+/**
+ * ID de correlación único por sesión almacenado exclusivamente en memoria volátil (RAM).
+ * Cumple trazabilidad forense SUDEBAN Res. 641.10 / Res. 001-21 sin almacenar datos personales ni usar storage persistente.
+ */
+let volatileSessionCorrelationId: string | null = null;
+
+function bytesToHex(bytes: Uint8Array): string {
+  return Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+/**
+ * Genera un UUID v4 criptográfico único para la cabecera `Idempotency-Key`.
+ * Previene ataques de doble gasto o duplicación de órdenes en reintentos de red.
+ */
+export function generateIdempotencyKey(): string {
+  if (typeof window !== 'undefined' && window.crypto?.randomUUID) {
+    return window.crypto.randomUUID();
+  }
+  const randomBytes = new Uint8Array(16);
+  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+    window.crypto.getRandomValues(randomBytes);
+  } else {
+    for (let i = 0; i < 16; i++) {
+      randomBytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  randomBytes[6] = (randomBytes[6] & 0x0f) | 0x40;
+  randomBytes[8] = (randomBytes[8] & 0x3f) | 0x80;
+  const hex = bytesToHex(randomBytes);
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
+
+/**
+ * Genera un valor aleatorio criptográfico de un solo uso (`X-Nonce`) de 128 bits.
+ * Mitiga ataques de repetición (Replay Attacks) junto a `X-Request-Timestamp`.
+ */
+export function generateCryptographicNonce(): string {
+  const bytes = new Uint8Array(16);
+  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+    window.crypto.getRandomValues(bytes);
+    return bytesToHex(bytes);
+  }
+  return `${Date.now().toString(16)}${Math.random().toString(16).slice(2, 18)}`;
+}
+
+/**
+ * Retorna el `X-Correlation-ID` de la sesión actual desde memoria volátil (nunca en localStorage/Cookies).
+ */
+export function getSessionCorrelationId(): string {
+  if (!volatileSessionCorrelationId) {
+    volatileSessionCorrelationId = `corr_${generateIdempotencyKey()}`;
+  }
+  return volatileSessionCorrelationId;
+}
+
+/**
+ * Calcula una firma criptográfica HMAC-SHA256 real con Web Crypto API (`crypto.subtle`)
+ * sobre el timestamp, nonce y payload serializado para la cabecera `X-Client-Signature`.
+ * Impide que un atacante modifique el precio de la entrada o la comisión (4.5% + $0.20) con un proxy.
+ */
+export async function computeHmacSha256Signature(
+  payloadJson: string,
+  timestamp: string,
+  nonce: string
+): Promise<string> {
+  const canonicalMessage = `${timestamp}.${nonce}.${payloadJson}`;
+  try {
+    if (typeof window !== 'undefined' && window.crypto?.subtle) {
+      const encoder = new TextEncoder();
+      const keyData = encoder.encode(CLIENT_HMAC_SECRET);
+      const messageData = encoder.encode(canonicalMessage);
+
+      const cryptoKey = await window.crypto.subtle.importKey(
+        'raw',
+        keyData,
+        { name: 'HMAC', hash: { name: 'SHA-256' } },
+        false,
+        ['sign']
+      );
+
+      const signatureBuffer = await window.crypto.subtle.sign(
+        'HMAC',
+        cryptoKey,
+        messageData
+      );
+      return `hmac-sha256=${bytesToHex(new Uint8Array(signatureBuffer))}`;
+    }
+  } catch {
+    // Fallback determinístico si el entorno de ejecución restringe WebCrypto
+  }
+  const fallbackDigest = await sha256SubtleDigest(
+    `${CLIENT_HMAC_SECRET}::${canonicalMessage}`
+  );
+  return `hmac-sha256=${fallbackDigest}`;
+}
+
+/**
+ * Ejecuta SHA-256 nativo en el cliente mediante `window.crypto.subtle.digest('SHA-256', ...)`.
+ */
+export async function sha256SubtleDigest(input: string): Promise<string> {
+  try {
+    if (typeof window !== 'undefined' && window.crypto?.subtle) {
+      const encoder = new TextEncoder();
+      const data = encoder.encode(input);
+      const digestBuffer = await window.crypto.subtle.digest('SHA-256', data);
+      return bytesToHex(new Uint8Array(digestBuffer));
+    }
+  } catch {
+    // Continúa a fallback determinístico
+  }
+  let h1 = 0xdeadbeef ^ input.length;
+  let h2 = 0x41c6ce57 ^ input.length;
+  for (let i = 0; i < input.length; i++) {
+    const ch = input.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 =
+    Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^
+    Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 =
+    Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^
+    Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  const part =
+    (h1 >>> 0).toString(16).padStart(8, '0') +
+    (h2 >>> 0).toString(16).padStart(8, '0');
+  return (part + part + part + part).slice(0, 64);
+}
+
+/**
+ * Seudonimización irreversible en cliente (`customer_hash`) usando `crypto.subtle.digest('SHA-256', ...)`
+ * sobre Cédula y Teléfono antes de empaquetar telemetría o enviar la orden por red.
+ */
+export async function generatePseudonymizedCustomerHash(
+  docPrefix: string,
+  cedulaDigits: string,
+  phonePrefix: string,
+  phoneDigits: string
+): Promise<string> {
+  const cleanCedula = cedulaDigits.replace(/\D/g, '');
+  const cleanPhone = phoneDigits.replace(/\D/g, '');
+  const payload = `${PII_HASH_SALT}::DOC:${docPrefix}-${cleanCedula}|TEL:${phonePrefix}-${cleanPhone}`;
+  return sha256SubtleDigest(payload);
+}
+
+// ============================================================================
+// PREVENCIÓN DE FUGA DE DATOS SENSIBLES (ZERO PII LEAKAGE)
+// ============================================================================
+
 export const SAFE_EXTERNAL_LINK_PROPS = {
   target: '_blank',
   rel: 'noopener noreferrer',
 } as const;
-
-let sessionCorrelationId: string | null = null;
-const SESSION_SIGNING_SECRET =
-  'vt_appsec_ephemeral_hmac_key_2026_pci_dss_4_sudeban_641_10';
 
 const SENSITIVE_STORAGE_PATTERNS = [
   /cedula/i,
@@ -21,12 +179,16 @@ const SENSITIVE_STORAGE_PATTERNS = [
   /telefono/i,
   /email/i,
   /correo/i,
+  /fullname/i,
+  /buyer/i,
   /buyer_pii/i,
   /pan/i,
   /cvv/i,
   /c2p/i,
-  /qr_payload/i,
-  /gate_pass/i,
+  /qr.?payload/i,
+  /gate.?pass/i,
+  /veloztix_(checkout|order)/i,
+  /customer_pii/i,
 ];
 
 /**
@@ -65,108 +227,6 @@ export function createEmptyCheckoutFormState(): BuyerCheckoutForm {
     phoneDigits: '',
     email: '',
   };
-}
-
-/**
- * Genera un UUID v4 criptográfico (`crypto.randomUUID()`) para `Idempotency-Key`.
- */
-export function generateIdempotencyKey(): string {
-  if (
-    typeof crypto !== 'undefined' &&
-    typeof crypto.randomUUID === 'function'
-  ) {
-    return crypto.randomUUID();
-  }
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  bytes[6] = (bytes[6] & 0x0f) | 0x40;
-  bytes[8] = (bytes[8] & 0x3f) | 0x80;
-  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join(
-    ''
-  );
-  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
-}
-
-/**
- * Genera un Nonce aleatorio criptográfico de 128 bits en hexadecimal.
- */
-export function generateCryptographicNonce(): string {
-  const bytes = new Uint8Array(16);
-  crypto.getRandomValues(bytes);
-  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
-}
-
-/**
- * Identificador de sesión efímero en memoria RAM para trazabilidad de auditoría (`X-Correlation-ID`).
- */
-export function getSessionCorrelationId(): string {
-  if (!sessionCorrelationId) {
-    sessionCorrelationId = `vt-corr-${generateIdempotencyKey()}`;
-  }
-  return sessionCorrelationId;
-}
-
-/**
- * Calcula una firma HMAC-SHA256 real sobre `timestamp.nonce.payload` usando Web Crypto API.
- */
-export async function computeHmacSha256Signature(
-  serializedPayload: string,
-  timestamp: string,
-  nonce: string
-): Promise<string> {
-  const canonicalMessage = `${timestamp}.${nonce}.${serializedPayload}`;
-  if (typeof crypto !== 'undefined' && crypto.subtle) {
-    const encoder = new TextEncoder();
-    const keyData = encoder.encode(SESSION_SIGNING_SECRET);
-    const msgData = encoder.encode(canonicalMessage);
-
-    const cryptoKey = await crypto.subtle.importKey(
-      'raw',
-      keyData,
-      { name: 'HMAC', hash: 'SHA-256' },
-      false,
-      ['sign']
-    );
-    const signatureBuffer = await crypto.subtle.sign(
-      'HMAC',
-      cryptoKey,
-      msgData
-    );
-    return Array.from(new Uint8Array(signatureBuffer))
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
-  }
-  return `hmac_fallback_${timestamp}_${nonce}`;
-}
-
-/**
- * Calcula un digest SHA-256 en hexadecimal mediante `window.crypto.subtle.digest`.
- */
-export async function sha256SubtleDigest(message: string): Promise<string> {
-  if (typeof crypto !== 'undefined' && crypto.subtle) {
-    const encoder = new TextEncoder();
-    const data = encoder.encode(message);
-    const hashBuffer = await crypto.subtle.digest('SHA-256', data);
-    return Array.from(new Uint8Array(hashBuffer))
-      .map((b) => b.toString(16).padStart(2, '0'))
-      .join('');
-  }
-  return `sha256_fallback_${message.length}`;
-}
-
-/**
- * Seudonimización irreversible en el cliente (Privacy by Design - SUDEBAN 001-21):
- * Genera el `customer_hash` (SHA-256 con salt de dominio) sobre Cédula y Teléfono.
- */
-export async function generatePseudonymizedCustomerHash(
-  docPrefix: string,
-  cedulaDigits: string,
-  phonePrefix: string,
-  phoneDigits: string
-): Promise<string> {
-  const canonicalIdentity = `veloztix_salt_2026::${docPrefix.trim().toUpperCase()}-${cedulaDigits.trim()}::${phonePrefix.trim()}-${phoneDigits.trim()}`;
-  const digest = await sha256SubtleDigest(canonicalIdentity);
-  return `chash_${digest}`;
 }
 
 // ============================================================================

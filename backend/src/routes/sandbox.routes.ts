@@ -13,9 +13,9 @@ export function createSandboxRouter(
 
   // POST /api/v1/sandbox/trigger-webhook
   // [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]
-  // Simulador propio que emula el contrato de mediación sin utilizar endpoints privados de la API real de InstaPago.
-  // Zero-Trust Frontend: El navegador nunca conoce WEBHOOK_SECRET ni calcula HMAC.
-  // El backend lee el secreto privado, arma el payload ISO 8583 de InstaPago, firma con HMAC-SHA256 y procesa el webhook.
+  // Simulador propio que emula el contrato de mediación sin endpoints privados de la API real de InstaPago.
+  // Zero-Trust Frontend: El navegador nunca conoce WEBHOOK_HMAC_SECRET ni calcula HMAC.
+  // El backend arma el payload ISO 8583, firma con HMAC-SHA256 y procesa el webhook.
   router.post(
     '/trigger-webhook',
     async (req: Request, res: Response, next: NextFunction) => {
@@ -52,7 +52,7 @@ export function createSandboxRouter(
           payment_reference: paymentReference,
           amount_bs: order.gross_amount_bs,
           rejection_reason: isFailed
-            ? (rejection_reason || 'RECHAZO_INSTAPAGO_SIMULADO')
+            ? (rejection_reason || 'RECHAZO_SIMULADO_SANDBOX_ACADEMICO_INSTAPAGO')
             : null,
           iso8583_settlement: {
             mti: isFailed ? '0400' : '0200',
@@ -106,4 +106,3 @@ export function createSandboxRouter(
 
   return router;
 }
-
