@@ -17,6 +17,7 @@
     "backend:dev": "npm --prefix backend run dev",
     "backend:build": "npm --prefix backend run build",
     "backend:seed": "npm --prefix backend run seed",
+    "demo:traffic": "npm --prefix backend run demo:traffic",
     "backend:start": "npm --prefix backend run start",
     "benchmark": "npm --prefix backend run benchmark",
     "backend:benchmark": "npm --prefix backend run benchmark"
