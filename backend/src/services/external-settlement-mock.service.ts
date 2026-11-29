@@ -16,7 +16,7 @@ export interface ExternalSettlementRecord {
   paid_at?: string;
   settled_at?: string;
 }
-
+//leo estuvo aqui 
 export class ExternalSettlementMockService {
   private settlements = new Map<string, ExternalSettlementRecord>();
 
