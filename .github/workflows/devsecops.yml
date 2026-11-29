@@ -138,8 +138,7 @@ jobs:
             echo "- **Python AI Baseline & FastAPI:** ✅ Validación sintáctica y suite \`test_ai_service.py\` aprobadas"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  sast:
-    name: "3. SAST (Semgrep)"
+  sast: #intente cambiarlos y explotaron :c    
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
