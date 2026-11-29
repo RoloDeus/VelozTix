@@ -53,7 +53,7 @@ jobs:
               with open(summary_path, "a", encoding="utf-8") as s:
                   s.write("## 1. Secret Scanning — Gitleaks\n")
                   s.write(f"- **Hallazgos detectados:** `{len(findings)}`\n")
-                  s.write("- **Estado:** " + ("✅ LIMPIO (0 secretos expuestos)" if len(findings) == 0 else "❌ SE DETECTARON POSIBLES SECRETOS") + "\n")
+                  s.write("- **Estado:** " + ("✅ LIMPIO (0 secretos expuestos, esta fino)" if len(findings) == 0 else "❌ SE DETECTARON POSIBLES SECRETOS") + "\n")
           PY
 
       - name: Upload Gitleaks report
@@ -392,7 +392,7 @@ jobs:
           if summary_path:
               with open(summary_path, "a", encoding="utf-8") as s:
                   s.write("## 5. DAST — Suite HTTP Security + OWASP ZAP\n")
-                  s.write("- **Suite `test:security` (DAST-01 a DAST-07):** ✅ Aprobada\n")
+                  s.write("- **Suite `test:security` (DAST-01 a DAST-07):** ✅ Aprobada (dile no a los blackhats)\n")
                   s.write(f"- **OWASP ZAP Baseline:** High `{len(high_alerts)}`, Medium `{len(med_alerts)}`, Low `{len(low_alerts)}`\n")
                   if high_alerts:
                       s.write("- **Alertas High/FAIL:** " + ", ".join(high_alerts) + "\n")

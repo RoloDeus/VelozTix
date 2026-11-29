@@ -9,7 +9,7 @@ import { createContainer } from '../src/container.js';
 import { createApp } from '../src/app.js';
 import { SystemClock } from '../src/services/clock.js';
 import { AppConfig } from '../src/config/env.js';
-
+//...me paso algo parecido devsecoops.yml, toque algo y exploto 🗿🗿🗿🗿🗿
 describe('VelozTix Security DAST Suite - Controles Dinámicos HTTP (Equipo 3)', () => {
   let server: http.Server | null = null;
   let baseUrl = '';
