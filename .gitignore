@@ -57,3 +57,6 @@ ml/__pycache__/
 ml/.mplconfig/
 ml/.venv/
 *.pyc
+
+# Local AI agent skills
+.agents/skills/
