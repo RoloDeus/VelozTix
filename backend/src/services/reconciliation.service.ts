@@ -11,9 +11,9 @@ import {
 } from './redis-simulator.service.js';
 import { PrivacyCryptoService } from './privacy-crypto.service.js';
 import {
-  ExternalSettlementMockService,
   ExternalSettlementRecord,
-} from './external-settlement-mock.service.js';
+  IInstaWebGatewayAdapter,
+} from './instaweb-adapter.service.js';
 import { SettlementReport } from '../types/domain.js';
 
 export interface ReconciliationSummaryResult {
@@ -44,7 +44,7 @@ export class ReconciliationService {
     private eventRepo: EventRepository,
     private redis: InMemoryRedisService,
     private cryptoService: PrivacyCryptoService,
-    private externalMockService: ExternalSettlementMockService
+    private instaWebAdapter: IInstaWebGatewayAdapter
   ) {}
 
   executeReconciliation(
@@ -53,7 +53,7 @@ export class ReconciliationService {
   ): ReconciliationSummaryResult {
     const nowIso = this.clock.toISOString();
     const externalReport =
-      providedExternalReport || this.externalMockService.getReport(merchantId);
+      providedExternalReport || this.instaWebAdapter.fetchSettlementReport(merchantId);
 
     const localOrders = this.orderRepo.findByMerchant(merchantId);
 

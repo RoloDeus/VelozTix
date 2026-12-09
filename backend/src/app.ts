@@ -8,6 +8,7 @@ import { createSandboxRouter } from './routes/sandbox.routes.js';
 import { errorHandler } from './middlewares/error.middleware.js';
 import { securityHeadersMiddleware } from './middlewares/security-headers.middleware.js';
 import { createIpRateLimiter } from './middlewares/rate-limit.middleware.js';
+import { INSTAWEB_SANDBOX_LABEL } from './services/instaweb-adapter.service.js';
 
 // Extend Express Request type to include rawBody & correlationId
 declare global {
@@ -132,7 +133,7 @@ export function createApp(
     status: 'OK',
     service: 'VelozTix Core - Backend Merchant & Ticketing Mediator API',
     version: '1.0.0',
-    gateway_mode: '[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]',
+    gateway_mode: INSTAWEB_SANDBOX_LABEL,
     ttl_seconds: 300,
     compliance: 'SUDEBAN Res. 641.10 / Res. 001-21 & PCI-DSS v4.0',
     timestamp: container.clock.toISOString(),
@@ -151,11 +152,11 @@ export function createApp(
     res.status(200).json(buildHealthPayload());
   });
 
-  // Root endpoint simulado para reporte de conciliación InstaPago (GET /settlements/report)
-  // [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO] Simulador propio sin endpoints privados de la API real de InstaPago.
+  // Root endpoint simulado para reporte de conciliación InstaWeb (GET /settlements/report)
+  // [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB] Simulador propio sin endpoints privados de la API real de InstaPago.
   app.get('/settlements/report', (req: Request, res: Response) => {
     const merchantId = (req.query.merchant_id as string) || undefined;
-    res.json(container.externalMockService.getReport(merchantId));
+    res.json(container.instaWebAdapter.fetchSettlementReport(merchantId));
   });
 
   // 4. Mount OpenAPI 3.0 Routes
@@ -181,7 +182,7 @@ export function createApp(
     container.auditRepo,
     container.redis,
     container.reconciliationService,
-    container.externalMockService,
+    container.instaWebAdapter,
     container.telemetryRepo,
     container.bcvRateService,
     {

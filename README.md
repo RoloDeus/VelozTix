@@ -27,7 +27,7 @@ El ecosistema está integrado por:
 ### 1. Explorar Eventos (Vista Comprador)
 - **Cartelera y Detalle del Evento (`src/views/CatalogView.tsx`):** Catálogo filtrable de eventos con póster, fecha, lugar, precio en USD/Bs, cupos disponibles en tiempo real y resumen transparente con **Tarifa de servicio VelozTix: `4.5% + $0.20` por entrada**.
 - **Paso 1 — Datos del Asistente (`src/views/BuyerCheckoutView.tsx`):** Formulario comercial limpio (Nombre, Cédula, Teléfono, Correo) con protección y enmascaramiento automático de datos personales (`V-**.*45.892`), desglose de tarifa mixta (`4.5% + $0.20` por entrada) y selección de **Pago Móvil Instantáneo (QR Dinámico)**.
-- **Paso 2 — Pantalla de Pago con QR Dinámico (`src/views/PaymentQRView.tsx`):** Reserva temporal estandarizada a **`05:00` minutos (`300` segundos)** con etiqueta obligatoria **`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`**, código QR dinámico central, **botón de copiado rápido en un clic** de todos los datos de Pago Móvil (Banco, Teléfono, RIF y Monto exacto en Bs. con feedback `"¡Copiado!"`), confirmación de cobro vía simulador propio de **InstaPago** y **reintento ágil al expirar** (*"Generar nueva orden ahora"*, conservando el evento y la cantidad seleccionada tras liberar el cupo en estado `REVERSED` sin persistir PII en `localStorage`).
+- **Paso 2 — Pantalla de Pago con QR Dinámico (`src/views/PaymentQRView.tsx`):** Reserva temporal estandarizada a **`05:00` minutos (`300` segundos)** con etiqueta obligatoria **`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]`**, código QR dinámico central, **botón de copiado rápido en un clic** de todos los datos de Pago Móvil (Banco, Teléfono, RIF y Monto exacto en Bs. con feedback `"¡Copiado!"`), confirmación de cobro vía adaptador REST/JSON simulado **InstaWeb de InstaPago** y **reintento ágil al expirar** (*"Generar nueva orden ahora"*, conservando el evento y la cantidad seleccionada tras liberar el cupo en estado `REVERSED` sin persistir PII en `localStorage`).
 - **Paso 3 — Boleto Digital Emitido (`src/views/TicketSuccessView.tsx`):** Ticket digital moderno con bordes troquelados, datos protegidos del titular, **QR de Acceso en Puerta** y descarga real de la entrada en formato `.png`.
 
 ### 2. Portal Organizador (`src/views/OrganizerPortalView.tsx`)
@@ -75,7 +75,8 @@ El backend adopta un diseño limpio, modular e impulsado por inyección de depen
                      │          SERVICIOS TRANSVERSALES        │
                      │  - InMemoryRedisService (Stock/TTL/Idemp│
                      │  - PrivacyCryptoService (AES-256-GCM)   │
-                     │  - IsoSwitchSimulator (MTI 0100/0200)   │
+                     │  - InstaWebAdapterService (REST/JSON)   │
+                     │    └─ Encapsula Iso8583Switch & Reportes│
                      └────────────────────┬────────────────────┘
                                           │
                                           ▼
@@ -101,8 +102,10 @@ El backend adopta un diseño limpio, modular e impulsado por inyección de depen
 * **TTL Estandarizado de 300 Segundos (`05:00` min):** Expiración automática de órdenes no pagadas a los 5 minutos (`RESERVATION_TTL_SECONDS = 300`) con liberación inmediata de cupo (`REVERSED`) hacia el aforo disponible.
 * **Caché de Idempotencia (24 Horas):** Almacena el hash SHA-256 del cuerpo y la respuesta HTTP para devolver el resultado original en < 15 ms ante reintentos de red.
 
-### Simulador Propio de InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`)
-* **Alcance Académico y Mediación:** VelozTix delega la validación de Pago Móvil a **InstaPago** a través de un **simulador propio** (`Iso8583SwitchSimulator`, `ExternalSettlementMockService` y `POST /api/v1/sandbox/trigger-webhook`) que emula el contrato de mediación comercial (autorización ISO 8583, webhooks firmados con `HMAC-SHA256` y reportes de liquidación) **sin utilizar endpoints privados de la API real de InstaPago**.
+### Adaptador REST/JSON InstaWeb de InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]`)
+* **Frontera Comercial Encapsulada (`InstaWebAdapterService`):** `OrderService`, `WebhookService` y `ReconciliationService` se comunican únicamente con la interfaz REST/JSON `InstaWebAdapterService` (`backend/src/services/instaweb-adapter.service.ts`), que expone `registerMobilePaymentIntent(...)`, `validateWebhookNotification(...)` y `fetchSettlementReport(...)`. Los simuladores de mensajería interbancaria (`Iso8583SwitchSimulator`) y liquidación (`ExternalSettlementMockService`) quedan **estrictamente encapsulados dentro** del adaptador, emulando el ruteo interno de InstaPago detrás de su API HTTPS/JSON sin usar endpoints privados reales.
+* **Esquema Real de Integración Proyectado (Producción):** En entorno productivo, VelozTix se integrará con el servicio comercial **InstaWeb de InstaPago** (módulo **Validador de Pago M** para validar pagos móviles interbancarios y eventual **Botón de Pago delegador**), invocando exclusivamente los métodos oficiales provistos por el proveedor al comercio afiliado (sin ahondar ni depender de métodos privados internos).
+* **Seguridad de Transporte e Integridad:** De la frontera comercial de **InstaWeb de InstaPago** en adelante, todas las conexiones cursan obligatoriamente vía **HTTPS sobre TLS 1.2/1.3** con cifrado autenticado (`ECDHE` + `AES-256-GCM`), **HSTS** (`Strict-Transport-Security`) y firmas de integridad **`HMAC-SHA256`** verificadas en tiempo constante (`crypto.timingSafeEqual`).
 
 ---
 
@@ -112,7 +115,7 @@ En cumplimiento de las directivas de seguridad bancaria y comercio electrónico 
 
 ### 1. Cero Secretos Criptográficos en el Front-End
 * Se eliminó cualquier referencia a `WEBHOOK_SECRET` o cálculo de firmas `HMAC-SHA256` en el código cliente (`src/`).
-* **Endpoint de Desarrollo Sandbox (`POST /api/v1/sandbox/trigger-webhook` — `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`):** Para simular la confirmación del pago en la interfaz, el navegador invoca este endpoint pasando `{ order_id, event_type }`. El servidor backend es quien lee de forma segura el secreto privado de entorno, ensambla el payload ISO 8583 de InstaPago, calcula la firma digital `X-Signature` e invoca la lógica de captura interna.
+* **Endpoint de Desarrollo Sandbox (`POST /api/v1/sandbox/trigger-webhook` — `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]`):** Para simular la confirmación del pago en la interfaz, el navegador invoca este endpoint pasando `{ order_id, event_type }`. El servidor backend es quien lee de forma segura el secreto privado de entorno, ensambla el payload REST/JSON con traza de InstaWeb, calcula la firma digital `X-Signature` e invoca la lógica de captura interna.
 
 ### 2. Prevención de Manipulación de Precios (Anti-Price Tampering)
 * En `POST /api/v1/orders/authorize`, aunque el cliente envíe `unit_price_bs` para satisfacer el esquema OpenAPI, el backend valida estrictamente contra la tabla `EVENTS` en SQLite.
@@ -129,12 +132,12 @@ En cumplimiento de las directivas de seguridad bancaria y comercio electrónico 
 
 | Endpoint | Método | Descripción y Reglas de Negocio |
 | :--- | :---: | :--- |
-| `/api/v1/orders/authorize` | `POST` | Valida telemetría (< 80 ms), bloquea bots (`REJECT_BOT` 403), reserva stock con TTL estandarizado de **300s (05:00 min)**, genera traza ISO 8583 MTI 0100/0110 vía simulador propio de InstaPago y emite QR dinámico firmado. Requiere header `Idempotency-Key`. |
+| `/api/v1/orders/authorize` | `POST` | Valida telemetría (< 80 ms), bloquea bots (`REJECT_BOT` 403), reserva stock con TTL estandarizado de **300s (05:00 min)**, registra la intención de cobro en `InstaWebAdapterService` (conservando trazabilidad ISO 8583 en BD) y emite QR dinámico firmado. Requiere header `Idempotency-Key`. |
 | `/api/v1/orders/{order_id}/status` | `GET` | Consulta estado en tiempo real. Retorna `ticket_qr` como `null` en `AUTHORIZED`, y entrega el JWT firmado cuando el estado es `SETTLED` o `RECONCILED`. |
-| `/api/v1/webhooks/pago-movil` | `POST` | Webhook simulado de InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`). Valida firma `X-Signature` HMAC-SHA256 sobre `req.rawBody` (401 si falla) e idempotencia (< 15 ms). Procesa `payment.captured` (MTI 0200) o `payment.failed` (MTI 0400). |
-| `/api/v1/settlements/reconcile` | `POST` | Motor de conciliación contable de 3 vías contra el reporte simulado de liquidación de InstaPago. |
+| `/api/v1/webhooks/pago-movil` | `POST` | Webhook REST/JSON simulado de InstaWeb (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]`). Valida firma `X-Signature` HMAC-SHA256 sobre `req.rawBody` (401 si falla) e idempotencia (< 15 ms). Procesa `payment.captured` (MTI 0200) o `payment.failed` (MTI 0400). |
+| `/api/v1/settlements/reconcile` | `POST` | Motor de conciliación contable de 3 vías contra el reporte simulado de liquidación consultado vía `InstaWebAdapterService.fetchSettlementReport(...)`. |
 | `/api/v1/sandbox/trigger-webhook` | `POST` | Disparador de pruebas seguro del lado del servidor que emula confirmaciones sin filtrar secretos ni llamar endpoints privados reales de InstaPago. |
-| `/settlements/report` | `GET` | Simulador propio del reporte de liquidación de InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`). |
+| `/settlements/report` | `GET` | Reporte simulado de liquidación provisto por el adaptador InstaWeb (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]`). |
 
 ### Lógica del Motor de Conciliación (Worker de 3 Vías)
 * **Caso A (Matched):** Orden en `SETTLED` que coincide por `order_id`, `payment_reference` o `de37_rrn` con el mismo monto en el reporte simulado de InstaPago. Pasa a estado **`RECONCILED`**.
@@ -155,10 +158,10 @@ Ubicada en `backend/tests/certification.test.ts`, valida los 10 casos de prueba 
 * **TC-04:** Rechazo de webhook por firma HMAC corrupta o ausente (HTTP 401 Unauthorized `INVALID_SIGNATURE`).
 * **TC-05:** Idempotencia ante webhook duplicado con misma `Idempotency-Key` (HTTP 200 `already_processed` en < 15 ms).
 * **TC-06:** Reverso automático ante expiración de los 300s de TTL (Orden pasa a `REVERSED` y libera el stock).
-* **TC-07:** Reverso por rechazo en `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]` `payment.failed` (HTTP 200 `reversed`, libera stock).
+* **TC-07:** Reverso por rechazo en `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]` `payment.failed` (HTTP 200 `reversed`, libera stock).
 * **TC-08:** Webhook tardío o monto discrepante (HTTP 200 `acknowledge_with_internal_alert`, auditoría de anomalía).
 * **TC-09:** Conciliación Caso B / Auto-reparación (Emite boletos si hay cupo ante caída del webhook).
-* **TC-10:** Conciliación Caso C / Discrepancia crítica (Revocación inmediata a `REVOKED` sin cobro en `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`).
+* **TC-10:** Conciliación Caso C / Discrepancia crítica (Revocación inmediata a `REVOKED` sin cobro en `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]`).
 
 ---
 
@@ -284,7 +287,7 @@ VelozTix/
 │   │   ├── db/                     # Conexión SQLite, esquemas y seed inicial
 │   │   ├── middlewares/            # Idempotencia (< 15 ms), firma HMAC y auth
 │   │   ├── routes/                 # Endpoints REST (orders, webhooks, merchant, sandbox)
-│   │   ├── services/               # Lógica de órdenes, webhook, reconciliación y cripto
+│   │   ├── services/               # Órdenes, webhook, reconciliación, cripto e InstaWebAdapterService
 │   │   ├── types/                  # Tipado estricto OpenAPI 3.0 e ISO 8583
 │   │   ├── app.ts                  # Configuración de Express y captura de rawBody Buffer
 │   │   ├── container.ts            # Contenedor de Inyección de Dependencias

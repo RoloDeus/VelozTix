@@ -3,6 +3,7 @@ import { OrderRepository } from '../db/repositories/order.repository.js';
 import { WebhookService } from '../services/webhook.service.js';
 import { PrivacyCryptoService } from '../services/privacy-crypto.service.js';
 import { PagoMovilWebhookPayloadDto } from '../types/openapi.js';
+import { INSTAWEB_SANDBOX_LABEL } from '../services/instaweb-adapter.service.js';
 
 export function createSandboxRouter(
   orderRepo: OrderRepository,
@@ -12,10 +13,11 @@ export function createSandboxRouter(
   const router = Router();
 
   // POST /api/v1/sandbox/trigger-webhook
-  // [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]
-  // Simulador propio que emula el contrato de mediación sin endpoints privados de la API real de InstaPago.
+  // [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]
+  // Simulador propio que emula el contrato REST/JSON de InstaWeb de InstaPago (Validador de Pago M)
+  // sin endpoints privados de la API real.
   // Zero-Trust Frontend: El navegador nunca conoce WEBHOOK_HMAC_SECRET ni calcula HMAC.
-  // El backend arma el payload ISO 8583, firma con HMAC-SHA256 y procesa el webhook.
+  // El backend arma el payload REST/JSON (con traza bancaria interna), firma con HMAC-SHA256 y procesa el webhook.
   router.post(
     '/trigger-webhook',
     async (req: Request, res: Response, next: NextFunction) => {
@@ -25,8 +27,7 @@ export function createSandboxRouter(
         if (!order_id) {
           res.status(400).json({
             error_code: 'MISSING_ORDER_ID',
-            message:
-              'El campo order_id es obligatorio para disparar el webhook de prueba [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO].',
+            message: `El campo order_id es obligatorio para disparar el webhook de prueba ${INSTAWEB_SANDBOX_LABEL}.`,
           });
           return;
         }
@@ -74,7 +75,7 @@ export function createSandboxRouter(
           : (rawIdemp as string) || `sbx_idemp_${order.order_id}_${Date.now()}`;
 
         console.log(
-          `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO] Disparando webhook ${eventType} para orden ${order.order_id}`
+          `${INSTAWEB_SANDBOX_LABEL} Disparando webhook ${eventType} para orden ${order.order_id}`
         );
 
         const result = await webhookService.processPagoMovilWebhook({
@@ -84,10 +85,7 @@ export function createSandboxRouter(
           idempotencyKey,
         });
 
-        res.setHeader(
-          'X-Sandbox-Provider',
-          '[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]'
-        );
+        res.setHeader('X-Sandbox-Provider', INSTAWEB_SANDBOX_LABEL);
 
         if (result.success) {
           res.status(200).json(result.response);

@@ -21,8 +21,9 @@ import {
 
 /**
  * Paso 2 — Pago Móvil con QR Dinámico (TTL estandarizado: 300s / 05:00 min)
- * [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]
- * Simulador propio que emula el contrato de mediación sin utilizar endpoints privados de la API real de InstaPago.
+ * [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]
+ * Simulador propio que emula el contrato REST/JSON de InstaWeb (Validador de Pago M)
+ * sin utilizar endpoints privados de la API real de InstaPago.
  */
 
 interface PaymentQRViewProps {
@@ -183,10 +184,10 @@ export const PaymentQRView: React.FC<PaymentQRViewProps> = ({
             )}
           </div>
 
-          {/* Etiqueta discreta obligatoria de Sandbox Académico InstaPago */}
+          {/* Etiqueta discreta obligatoria de Sandbox Académico InstaPago / InstaWeb */}
           <span className="inline-flex items-center gap-1 rounded-full border border-violet-500/30 bg-zinc-950/80 px-2.5 py-1 text-[10px] font-bold tracking-wide text-violet-200">
             <ShieldCheck className="h-3 w-3 text-emerald-400" />
-            [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]
+            [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]
           </span>
         </div>
 
@@ -453,12 +454,12 @@ export const PaymentQRView: React.FC<PaymentQRViewProps> = ({
                 </div>
               </div>
 
-              {/* Botones de Acción (Disparador Sandbox Académico InstaPago) */}
+              {/* Botones de Acción (Disparador Sandbox Académico InstaPago / InstaWeb) */}
               <div className="mt-7 space-y-3">
                 <div className="flex items-center justify-between px-1 text-[11px] text-zinc-500">
-                  <span>Confirmación de cobro Pago Móvil · InstaPago</span>
+                  <span>Confirmación de cobro Pago Móvil · InstaWeb / InstaPago</span>
                   <span className="font-mono text-violet-300">
-                    [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]
+                    [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]
                   </span>
                 </div>
 
@@ -469,7 +470,7 @@ export const PaymentQRView: React.FC<PaymentQRViewProps> = ({
                   className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-emerald-500 to-violet-600 px-6 py-4 text-base font-bold text-white shadow-lg shadow-emerald-500/20 transition hover:brightness-110 disabled:opacity-60"
                 >
                   <CheckCircle2 className="h-5 w-5" />
-                  <span>Ya realicé el Pago Móvil (Confirmar vía InstaPago)</span>
+                  <span>Ya realicé el Pago Móvil (Confirmar vía InstaWeb)</span>
                 </button>
 
                 <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">

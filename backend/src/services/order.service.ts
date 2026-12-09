@@ -7,7 +7,7 @@ import {
 import { PrivacyCryptoService } from './privacy-crypto.service.js';
 import { IBehaviorAiEngine } from './ai-scoring.service.js';
 import { IBcvRateService } from './bcv-rate.service.js';
-import { IIsoSwitchGateway } from './iso8583-switch.service.js';
+import { IInstaWebGatewayAdapter } from './instaweb-adapter.service.js';
 import { OrderRepository } from '../db/repositories/order.repository.js';
 import { EventRepository } from '../db/repositories/event.repository.js';
 import { MerchantRepository } from '../db/repositories/merchant.repository.js';
@@ -29,7 +29,7 @@ export class OrderService {
     private redis: InMemoryRedisService,
     private cryptoService: PrivacyCryptoService,
     private aiEngine: IBehaviorAiEngine,
-    private isoSwitch: IIsoSwitchGateway,
+    private instaWebAdapter: IInstaWebGatewayAdapter,
     private orderRepo: OrderRepository,
     private eventRepo: EventRepository,
     private merchantRepo: MerchantRepository,
@@ -259,13 +259,18 @@ export class OrderService {
       };
     }
 
-    // 6. ISO 8583 Authorization Request (MTI 0100 -> 0110) — [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]
-    // Simulador propio que emula el contrato de mediación sin utilizar endpoints privados de la API real de InstaPago.
-    const isoTrace = await this.isoSwitch.requestAuthorization({
-      merchantId: merchant.merchant_id,
-      amountBs: grossAmountBs,
+    // 6. Intención de cobro Pago Móvil vía adaptador InstaWeb (encapsula MTI 0100 -> 0110) — [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]
+    // Emula la frontera comercial REST/JSON sin utilizar endpoints privados de la API real de InstaPago.
+    const paymentIntent = await this.instaWebAdapter.registerMobilePaymentIntent({
       orderId,
+      merchantId: merchant.merchant_id,
+      merchantBankCode: merchant.bank_code,
+      merchantTaxIdMasked: merchant.rif_masked,
+      merchantPhoneMasked: merchant.phone_masked,
+      amountBs: grossAmountBs,
+      ttlSeconds: RESERVATION_TTL_SECONDS,
     });
+    const isoTrace = paymentIntent.bank_trace;
 
     // 7. Dynamic QR Payload & Signature (TTL exacto de 300s / 05:00 min)
     const ttlSeconds = RESERVATION_TTL_SECONDS;

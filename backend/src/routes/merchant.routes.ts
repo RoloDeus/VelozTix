@@ -4,7 +4,7 @@ import { OrderRepository } from '../db/repositories/order.repository.js';
 import { AuditRepository } from '../db/repositories/audit.repository.js';
 import { InMemoryRedisService } from '../services/redis-simulator.service.js';
 import { ReconciliationService } from '../services/reconciliation.service.js';
-import { ExternalSettlementMockService } from '../services/external-settlement-mock.service.js';
+import { IInstaWebGatewayAdapter } from '../services/instaweb-adapter.service.js';
 import { AnalyticsService } from '../services/analytics.service.js';
 import { TelemetryRepository } from '../db/repositories/telemetry.repository.js';
 import { IBcvRateService } from '../services/bcv-rate.service.js';
@@ -26,7 +26,7 @@ export function createMerchantRouter(
   auditRepo: AuditRepository,
   redis: InMemoryRedisService,
   reconciliationService: ReconciliationService,
-  externalMockService: ExternalSettlementMockService,
+  instaWebAdapter: IInstaWebGatewayAdapter,
   telemetryRepo?: TelemetryRepository,
   bcvRateService?: IBcvRateService,
   extra?: MerchantRouterExtraDeps
@@ -254,15 +254,15 @@ export function createMerchantRouter(
     }
   );
 
-  // GET /api/v1/settlements/report - Reporte simulado de InstaPago [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO].
+  // GET /api/v1/settlements/report - Reporte simulado de InstaWeb [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB].
   // Simulador propio que emula el contrato de mediación sin endpoints privados de la API real.
   router.get('/settlements/report', (req: Request, res: Response) => {
     const merchantId = (req.query.merchant_id as string) || undefined;
-    res.json(externalMockService.getReport(merchantId));
+    res.json(instaWebAdapter.fetchSettlementReport(merchantId));
   });
 
   // POST /api/v1/settlements/reconcile - Worker de Conciliación
-  // Realiza el cruce entre órdenes locales y el reporte de InstaPago [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO] (Casos A, B y C)
+  // Realiza el cruce entre órdenes locales y el reporte de InstaWeb [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB] (Casos A, B y C)
   router.post(
     '/settlements/reconcile',
     (req: Request, res: Response, next: NextFunction) => {
@@ -284,7 +284,7 @@ export function createMerchantRouter(
           }));
 
           for (const rec of externalReport) {
-            externalMockService.recordSettlement(rec);
+            instaWebAdapter.recordSettledPayment(rec);
           }
         }
 
@@ -318,7 +318,7 @@ export function createMerchantRouter(
           }));
 
           for (const rec of externalReport) {
-            externalMockService.recordSettlement(rec);
+            instaWebAdapter.recordSettledPayment(rec);
           }
         }
 

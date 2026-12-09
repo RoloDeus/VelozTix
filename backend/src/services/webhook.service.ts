@@ -5,7 +5,7 @@ import { PrivacyCryptoService } from './privacy-crypto.service.js';
 import { OrderRepository } from '../db/repositories/order.repository.js';
 import { TicketRepository } from '../db/repositories/ticket.repository.js';
 import { AuditRepository } from '../db/repositories/audit.repository.js';
-import { ExternalSettlementMockService } from './external-settlement-mock.service.js';
+import { IInstaWebGatewayAdapter } from './instaweb-adapter.service.js';
 import {
   PagoMovilWebhookPayloadDto,
   WebhookAckResponseDto,
@@ -19,7 +19,7 @@ export class WebhookService {
     private orderRepo: OrderRepository,
     private ticketRepo: TicketRepository,
     private auditRepo: AuditRepository,
-    private externalMockService?: ExternalSettlementMockService
+    private instaWebAdapter?: IInstaWebGatewayAdapter
   ) {}
 
   async processPagoMovilWebhook(params: {
@@ -35,18 +35,35 @@ export class WebhookService {
     const { payload, rawBody, signatureHeader, idempotencyKey } = params;
     const nowIso = this.clock.toISOString();
 
-    // 1. Validate HMAC-SHA256 Signature over rawBody
-    const isValidSignature = this.cryptoService.validateWebhookSignature(
-      rawBody,
-      signatureHeader
-    );
-    if (!isValidSignature) {
-      return {
-        success: false,
-        status: 401,
-        message: 'La firma criptográfica HMAC-SHA256 del webhook no es válida o no coincide con el payload.',
-        errorCode: 'INVALID_SIGNATURE',
-      };
+    // 1. Validate HMAC-SHA256 Signature over rawBody (vía adaptador InstaWeb cuando está disponible)
+    if (this.instaWebAdapter) {
+      const validation = this.instaWebAdapter.validateWebhookNotification({
+        body: payload,
+        rawBody,
+        signatureHeader,
+      });
+      if (!validation.valid) {
+        return {
+          success: false,
+          status: validation.status,
+          message: validation.message,
+          errorCode: validation.errorCode,
+        };
+      }
+    } else {
+      const isValidSignature = this.cryptoService.validateWebhookSignature(
+        rawBody,
+        signatureHeader
+      );
+      if (!isValidSignature) {
+        return {
+          success: false,
+          status: 401,
+          message:
+            'La firma criptográfica HMAC-SHA256 del webhook no es válida o no coincide con el payload.',
+          errorCode: 'INVALID_SIGNATURE',
+        };
+      }
     }
 
     // 2. Check Idempotency by key or by payment_reference
@@ -253,9 +270,9 @@ export class WebhookService {
       nowIso
     );
 
-    // Registro automático en Captura para conciliación con InstaPago [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]
-    if (this.externalMockService) {
-      this.externalMockService.recordSettlement({
+    // Registro automático en Captura para conciliación con InstaWeb [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]
+    if (this.instaWebAdapter) {
+      this.instaWebAdapter.recordSettledPayment({
         order_id: order.order_id,
         merchant_id: order.merchant_id,
         payment_reference: payload.payment_reference,
