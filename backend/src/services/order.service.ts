@@ -16,6 +16,7 @@ import { TelemetryRepository } from '../db/repositories/telemetry.repository.js'
 import { TicketRepository } from '../db/repositories/ticket.repository.js';
 import { AuditRepository } from '../db/repositories/audit.repository.js';
 import { mapToCommercialProfileTag } from '../types/domain.js';
+import { validateFullName } from '../utils/nameValidator.js';
 import {
   OrderAuthorizationRequestDto,
   OrderAuthorizationResponseDto,
@@ -83,6 +84,20 @@ export class OrderService {
     | { success: false; status: 400 | 404 | 409; message: string; errorCode: string }
   > {
     const nowIso = this.clock.toISOString();
+
+    // 0. Strict Whitelist Validation for full_name (BEFORE Vault PII, AI, Inventory or Tickets)
+    if (dto.buyer_pii && 'full_name' in dto.buyer_pii && dto.buyer_pii.full_name !== undefined) {
+      const fullNameCheck = validateFullName(dto.buyer_pii.full_name);
+      if (!fullNameCheck.valid) {
+        return {
+          success: false,
+          status: 400,
+          message: fullNameCheck.message,
+          errorCode: fullNameCheck.errorCode,
+        };
+      }
+      dto.buyer_pii.full_name = fullNameCheck.normalized;
+    }
 
     // 1. Validate Event & Merchant
     const event = this.eventRepo.findById(dto.event_id);

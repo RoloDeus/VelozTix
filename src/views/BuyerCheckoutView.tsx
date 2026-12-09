@@ -24,11 +24,10 @@ import { EventPosterArt } from '../components/EventPosterArt';
 import {
   isValidCedula,
   isValidEmail,
-  isValidPersonName,
   isValidPhoneDigits,
   sanitizeDigitsOnly,
   sanitizeEmailInput,
-  sanitizePersonNameInput,
+  validatePersonNameStrict,
 } from '../utils/security';
 
 interface BuyerCheckoutViewProps {
@@ -80,7 +79,8 @@ export const BuyerCheckoutView: React.FC<BuyerCheckoutViewProps> = ({
   const totalUsd = pricing.totalUsd;
   const totalBs = pricing.totalBs;
 
-  const isNameValid = isValidPersonName(form.fullName);
+  const nameValidation = validatePersonNameStrict(form.fullName);
+  const isNameValid = nameValidation.valid;
   const isCedulaValid = isValidCedula(form.cedulaDigits);
   const isPhoneValid = isValidPhoneDigits(form.phoneDigits);
   const isEmailValid = isValidEmail(form.email);
@@ -107,7 +107,8 @@ export const BuyerCheckoutView: React.FC<BuyerCheckoutViewProps> = ({
     if (!isNameValid) {
       setShowNameStructureError(true);
       setLocalValidationError(
-        'Ingresa tu nombre y apellido usando solo letras (ej. María Fernanda Gómez).'
+        nameValidation.errorMessage ||
+          'Ingresa tu nombre y apellido usando solo letras (ej. María Fernanda Gómez).'
       );
       return;
     }
@@ -218,21 +219,25 @@ export const BuyerCheckoutView: React.FC<BuyerCheckoutViewProps> = ({
                   onChange={(e) => {
                     setLocalValidationError(null);
                     setShowNameStructureError(false);
+                    const nextValue = e.target.value.slice(0, 80);
+                    const nextCheck = validatePersonNameStrict(nextValue);
                     setHasInvalidNameChars(
-                      /[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ\s]/.test(e.target.value)
+                      nextValue.length > 0 && nextCheck.hasDangerousPattern
                     );
-                    const sanitized = sanitizePersonNameInput(e.target.value, 80);
-                    onFieldChange?.('full_name', sanitized.length);
+                    onFieldChange?.('full_name', nextValue.length);
                     onChangeForm({
                       ...form,
-                      fullName: sanitized,
+                      fullName: nextValue,
                     });
                   }}
                   onBlur={(e) => {
                     const currentVal = e.currentTarget.value;
-                    setHasInvalidNameChars(false);
+                    const blurCheck = validatePersonNameStrict(currentVal);
+                    setHasInvalidNameChars(
+                      currentVal.length > 0 && blurCheck.hasDangerousPattern
+                    );
                     setShowNameStructureError(
-                      currentVal.trim().length > 0 && !isValidPersonName(currentVal)
+                      currentVal.trim().length > 0 && !blurCheck.valid
                     );
                     onFieldBlur?.('full_name', currentVal.length);
                   }}
@@ -241,7 +246,7 @@ export const BuyerCheckoutView: React.FC<BuyerCheckoutViewProps> = ({
                       ? 'border-amber-500/80 focus:border-amber-400'
                       : hasInvalidNameChars ||
                           (showNameStructureError && !isNameValid)
-                        ? 'border-amber-500/60 focus:border-amber-400'
+                        ? 'border-rose-500/70 focus:border-rose-400'
                         : 'border-zinc-800 focus:border-violet-500'
                   }`}
                 />
@@ -262,9 +267,12 @@ export const BuyerCheckoutView: React.FC<BuyerCheckoutViewProps> = ({
                     (showNameStructureError &&
                       form.fullName.length > 0 &&
                       !isNameValid)) && (
-                  <p className="mt-1 text-[11px] text-amber-400">
-                    Ingresa nombre y apellido usando únicamente letras (sin
-                    números ni caracteres especiales).
+                  <p
+                    role="alert"
+                    className="mt-1.5 text-[11px] font-medium text-rose-400"
+                  >
+                    {nameValidation.errorMessage ||
+                      'Ingresa nombre y apellido usando únicamente letras (sin números ni caracteres especiales).'}
                   </p>
                 )}
               </div>

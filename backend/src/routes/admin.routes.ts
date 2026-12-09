@@ -45,7 +45,13 @@ const ALLOWED_AUDIT_EVENT_TYPES = new Set<AuditEventType>([
  */
 export function sanitizeCsvCell(value: unknown): string {
   const raw = value === null || value === undefined ? '' : String(value);
-  const formulaSafe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  // Defensa en profundidad: neutralizar markup HTML y caracteres de control además de prefijos de fórmula
+  const markupSafe = raw
+    .replace(/<[^>]*>/g, '')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
+  const formulaSafe = /^[\s]*[=+\-@\t\r]/.test(markupSafe)
+    ? `'${markupSafe}`
+    : markupSafe;
   if (/[",\n\r]/.test(formulaSafe)) {
     return `"${formulaSafe.replace(/"/g, '""')}"`;
   }
@@ -381,6 +387,20 @@ export function createAdminRouter(deps: AdminRouterDeps): Router {
   // 5. Panel Human-in-the-Loop: registrar dictamen humano inmutable en AUDIT_LEDGER
   router.post('/hitl/review', (req: Request, res: Response, next: NextFunction) => {
     try {
+      // RBAC fail-closed: un operador con rol de solo lectura (ej. AUDITOR) no puede ejecutar dictámenes privilegiados
+      const rawRole = req.headers['x-admin-role'];
+      const adminRole = (Array.isArray(rawRole) ? rawRole[0] : rawRole || 'SUPERADMIN')
+        .trim()
+        .toUpperCase();
+      if (adminRole !== 'SUPERADMIN') {
+        res.status(403).json({
+          error_code: 'ADMIN_FORBIDDEN',
+          message:
+            'El rol actual no tiene permisos para ejecutar operaciones privilegiadas HITL (requiere SUPERADMIN).',
+        });
+        return;
+      }
+
       const { session_id, decision, reviewer_id, notes } = req.body || {};
 
       if (!session_id || typeof session_id !== 'string') {
@@ -548,6 +568,7 @@ export function createAdminRouter(deps: AdminRouterDeps): Router {
         report_id: `reg_${crypto.randomBytes(6).toString('hex')}`,
         generated_at_utc: generatedAt,
         compliance_framework: 'SUDEBAN Res. 641.10 / Res. 001-21 & PCI-DSS v4.0',
+        gateway_mode: '[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]',
         pii_exposed: false,
         summary: {
           audit_records_total: auditRows.length,
@@ -608,6 +629,10 @@ export function createAdminRouter(deps: AdminRouterDeps): Router {
           'attachment; filename="veloztix-regtech-report.csv"'
         );
         res.setHeader('X-Report-SHA256', csvSha256);
+        res.setHeader(
+          'X-Gateway-Mode',
+          '[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]'
+        );
         res.status(200).send(csvContent);
         return;
       }

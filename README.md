@@ -150,9 +150,9 @@ En cumplimiento de las directivas de seguridad bancaria y comercio electrónico 
 
 ---
 
-## 5. Matriz de Certificación Técnica (TC-01 a TC-10)
+## 5. Matriz de Certificación Técnica (TC-01 a TC-11)
 
-Ubicada en `backend/tests/certification.test.ts`, valida los 10 casos de prueba esenciales:
+Ubicada en `backend/tests/certification.test.ts`, valida los 11 casos de certificación (más soft-lock de inventario de 20 minutos):
 
 * **TC-01:** Autorización exitosa con telemetría orgánica (HTTP 201, bloqueo atómico en caché, estado `AUTHORIZED`).
 * **TC-02:** Captura exitosa por webhook con firma `X-Signature` válida (HTTP 200, estado `SETTLED`, boleto JWT sin PII).
@@ -164,6 +164,7 @@ Ubicada en `backend/tests/certification.test.ts`, valida los 10 casos de prueba 
 * **TC-08:** Webhook tardío o monto discrepante (HTTP 200 `acknowledge_with_internal_alert`, auditoría de anomalía).
 * **TC-09:** Conciliación Caso B / Auto-reparación (Emite boletos si hay cupo ante caída del webhook).
 * **TC-10:** Conciliación Caso C / Discrepancia crítica (Revocación inmediata a `REVOKED` sin cobro en `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]`).
+* **TC-11:** Hardening estricto de `full_name` por lista blanca (HTTP 400 `INVALID_FULL_NAME` ante XSS, SQLi, caracteres de control, Formula/CSV Injection, longitud fuera de 3–80 o menos de 2 palabras, con cero impacto en inventario, `ORDERS` y `BUYERS_PII_VAULT`).
 
 ---
 
@@ -234,23 +235,33 @@ npm run backend:seed
 
 ### 3. Ejecutar los Servidores en Modo Desarrollo
 
-#### Opción A: Orquestador Completo (Frontend + Backend Simultáneos)
-Inicia el backend en el puerto `8000` y el frontend en el puerto `5173`:
+#### Opción A: Orquestador Completo (IA + Backend + Frontend Público + Consola Admin)
+Inicia simultáneamente el Motor IA (`8001`), Backend (`8000`), Frontend Comprador (`5173`) y la Consola de Administrador aislada (`5174`, imprimiendo el `X-Admin-Token` efímero de sesión en consola):
 ```bash
 npm run dev:all
 ```
 
 #### Opción B: Ejecución en Terminales Separadas
 ```bash
-# Terminal 1: Backend Merchant API (http://localhost:8000)
+# Terminal 1: Backend Merchant & Admin API (http://localhost:8000)
 npm run dev:backend
 
-# Terminal 2: Frontend Vite React (http://localhost:5173)
+# Terminal 2: Frontend Público Comprador / Organizador (http://localhost:5173)
 npm run dev
+
+# Terminal 3: Consola de Administrador RegTech Aislada (http://localhost:5174)
+npm run dev:admin
+```
+
+#### Compilación de Producción (Triple Build)
+```bash
+npm run build         # Front-End principal (dist/)
+npm run build:admin   # Consola de Administrador 5174 (dist-admin/)
+npm run backend:build # Backend Merchant & Admin API (backend/dist/)
 ```
 
 ### 4. Ejecutar la Suite de Pruebas Automatizadas y Seguridad (DAST)
-Ejecuta la suite completa de 29 pruebas (incluyendo los 10 casos de certificación técnica TC-01 a TC-10 y las pruebas de seguridad financiera Zero-Trust), además de la suite DAST HTTP:
+Ejecuta las **41 pruebas automatizadas** de backend (`backend.spec.ts`, certificación `TC-01` a `TC-11`, E2E MVP, Admin/HITL/RegTech y cumplimiento Sesión 4 `s4_compliance.test.ts`), además de los **8 checks DAST HTTP** (`DAST-01` a `DAST-08`) — **49 pruebas automatizadas en total**:
 ```bash
 npm run test:backend
 npm run test:security
@@ -262,10 +273,10 @@ npm run test:security
 
 El repositorio integra un pipeline CI/CD DevSecOps completo en [`.github/workflows/devsecops.yml`](.github/workflows/devsecops.yml) con 5 controles automatizados:
 1. **Secret Scanning:** Gitleaks CLI sobre todo el historial Git (`.gitleaks.toml`).
-2. **Build & Tests:** Compilación TypeScript/Vite en Node.js 22 (`node:sqlite`), 29 pruebas backend y suite Python IA.
+2. **Build & Tests:** Compilación TypeScript/Vite en Node.js 22 (`node:sqlite`), 41 pruebas backend (`TC-01` a `TC-11`, RBAC Admin, RegTech, InstaWeb y E2E) y suite Python IA.
 3. **SAST:** Semgrep CLI (`p/owasp-top-ten`, `p/typescript`, `p/python`, `p/secrets`).
 4. **SCA:** Trivy FS + `npm audit` + `pip-audit`.
-5. **DAST:** Suite automatizada `npm run test:security` + OWASP ZAP Baseline Scan contra el servidor vivo en `0.0.0.0:8000`.
+5. **DAST:** Suite automatizada `npm run test:security` (`DAST-01` a `DAST-08`) + OWASP ZAP Baseline Scan contra el servidor vivo en `0.0.0.0:8000`.
 
 Consulta la documentación detallada, controles de hardening y registro de hallazgos en [`docs/SECURITY_DEVSECOPS.md`](docs/SECURITY_DEVSECOPS.md).
 
@@ -295,8 +306,12 @@ VelozTix/
 │   │   ├── container.ts            # Contenedor de Inyección de Dependencias
 │   │   └── server.ts               # Punto de entrada del servidor HTTP
 │   └── tests/
-│       ├── certification.test.ts   # Suite de certificación técnica TC-01 a TC-10
-│       └── backend.spec.ts         # Pruebas integrales de endpoints y seguridad
+│       ├── certification.test.ts   # Suite de certificación técnica TC-01 a TC-11
+│       ├── backend.spec.ts         # Pruebas integrales de endpoints y seguridad
+│       ├── e2e_mvp.test.ts         # Ciclo E2E completo y controles AppSec
+│       ├── admin.test.ts           # Portal Admin, HITL y RegTech (/api/v1/admin/*)
+│       ├── s4_compliance.test.ts   # Cumplimiento Sesión 4 (RBAC, CORS :5174, RegTech, InstaWeb, E2E)
+│       └── security.dast.test.ts   # Suite dinámica HTTP DAST-01 a DAST-08
 ├── src/                            # Aplicación Front-End React + TypeScript
 │   ├── components/                 # Componentes UI en modo oscuro (Navbar, Modal, QR)
 │   ├── hooks/                      # useBehavioralTelemetry (recolección silenciosa)

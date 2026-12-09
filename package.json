@@ -11,6 +11,7 @@
     "dev:ai": "python -m uvicorn service:app --app-dir ml --host 127.0.0.1 --port 8001",
     "dev:all": "node scripts/dev-all.js",
     "build": "tsc -b && vite build",
+    "build:admin": "vite build --config vite.admin.config.ts",
     "preview": "vite preview",
     "test:backend": "npm --prefix backend run test",
     "test:security": "npm --prefix backend run test:security",

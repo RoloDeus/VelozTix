@@ -1,6 +1,19 @@
 import { TicketOrder } from '../types/veloztix';
 
 /**
+ * Defensa en profundidad para renderizado de texto en Canvas PNG:
+ * neutraliza etiquetas HTML, caracteres de control y prefijos de fórmula CSV.
+ */
+function sanitizeTicketCanvasText(raw: string, maxLength = 80): string {
+  return String(raw ?? '')
+    .replace(/<[^>]*>/g, '')
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .replace(/^\s*[=+\-@]+/, '')
+    .trim()
+    .slice(0, maxLength);
+}
+
+/**
  * Genera y descarga una imagen PNG de alta resolución del Boleto Digital VelozTix
  */
 export async function downloadDigitalTicketPng(
@@ -49,7 +62,8 @@ export async function downloadDigitalTicketPng(
 
   // Título del evento (ajuste simple en 2 líneas si es largo)
   ctx.font = 'bold 36px Inter, system-ui, sans-serif';
-  const words = order.eventTitle.split(' ');
+  const safeEventTitle = sanitizeTicketCanvasText(order.eventTitle, 90);
+  const words = safeEventTitle.split(' ');
   let line1 = '';
   let line2 = '';
   for (const w of words) {
@@ -79,7 +93,7 @@ export async function downloadDigitalTicketPng(
 
   ctx.fillStyle = '#f4f4f5';
   ctx.font = 'bold 22px Inter, system-ui, sans-serif';
-  ctx.fillText(order.eventVenue.slice(0, 28), cardX + 440, cardY + 356);
+  ctx.fillText(sanitizeTicketCanvasText(order.eventVenue, 28), cardX + 440, cardY + 356);
 
   // Titular con datos protegidos
   ctx.fillStyle = '#a1a1aa';
@@ -89,14 +103,15 @@ export async function downloadDigitalTicketPng(
 
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 26px Inter, system-ui, sans-serif';
-  ctx.fillText(order.buyerName, cardX + 48, cardY + 502);
+  ctx.fillText(sanitizeTicketCanvasText(order.buyerName, 80), cardX + 48, cardY + 502);
   ctx.fillStyle = '#34d399';
   ctx.font = '600 21px monospace';
-  ctx.fillText(`Doc: ${order.maskedCedula}`, cardX + 48, cardY + 536);
+  ctx.fillText(`Doc: ${sanitizeTicketCanvasText(order.maskedCedula, 32)}`, cardX + 48, cardY + 536);
 
   ctx.fillStyle = '#ffffff';
   ctx.font = 'bold 26px monospace';
-  ctx.fillText(`#${order.id}`, cardX + 440, cardY + 502);
+  const safeOrderId = sanitizeTicketCanvasText(order.id, 48).replace(/[^A-Za-z0-9_-]/g, '');
+  ctx.fillText(`#${safeOrderId}`, cardX + 440, cardY + 502);
   ctx.fillStyle = '#d4d4d8';
   ctx.font = '600 21px Inter, system-ui, sans-serif';
   ctx.fillText(
@@ -174,7 +189,7 @@ export async function downloadDigitalTicketPng(
   );
 
   const link = document.createElement('a');
-  link.download = `Entrada-VelozTix-${order.id}.png`;
+  link.download = `Entrada-VelozTix-${safeOrderId || 'ticket'}.png`;
   link.href = canvas.toDataURL('image/png');
   link.click();
 }

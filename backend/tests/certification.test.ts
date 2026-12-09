@@ -873,4 +873,102 @@ describe('VelozTix - Matriz de Certificación Técnica (TC-01 a TC-10)', () => {
       )
     );
   });
+
+  // ==========================================================================
+  // TC-11: Hardening de full_name (Lista blanca y rechazo de inyecciones - Obs. 2)
+  // ==========================================================================
+  it('TC-11: Hardening de full_name (Lista blanca y rechazo de inyecciones sin afectar inventario ni insertar PII)', async () => {
+    const baseTelemetry = {
+      dwell_time: 26000,
+      scroll_depth: 82,
+      checkout_fill_time_ms: 8400,
+      keystroke_dynamics: { avg_flight_time_ms: 115, cursor_linearity_index: 0.22 },
+      copy_paste_flag: false,
+      tab_switch_count: 0,
+      device_fingerprint: 'dfp_tc11_whitelist',
+    };
+
+    const invalidCases: Array<{ label: string; fullName: string }> = [
+      { label: 'una sola palabra', fullName: 'Rolando' },
+      { label: 'longitud menor a 3', fullName: 'Ab' },
+      { label: 'longitud mayor a 80', fullName: `María ${'A'.repeat(80)}` },
+      { label: 'payload XSS', fullName: '<script>alert(1)</script> Perez' },
+      { label: 'payload SQLi', fullName: "Juan' OR '1'='1" },
+      { label: 'carácter de control newline', fullName: 'María\nPérez' },
+      { label: 'carácter de control NUL', fullName: 'María\x00Pérez' },
+      { label: 'carácter de control TAB', fullName: 'María\tPérez' },
+      { label: 'Formula Injection =HYPERLINK', fullName: '=HYPERLINK("http://evil") Perez' },
+      { label: 'Formula Injection +CMD', fullName: '+CMD|calc Perez' },
+      { label: 'Formula Injection @SUM', fullName: '@SUM(1+1) Perez' },
+      { label: 'Formula Injection -2+3', fullName: '-2+3 Perez' },
+    ];
+
+    const stockBefore = container.redis.getStock('evt-cyberfest-26');
+    assert.ok(stockBefore);
+    const ordersBeforeCount = container.orderRepo.findAll().length;
+    const vaultBeforeRow = db
+      .prepare('SELECT COUNT(*) AS cnt FROM BUYERS_PII_VAULT')
+      .get() as { cnt: number };
+
+    for (let i = 0; i < invalidCases.length; i += 1) {
+      const testCase = invalidCases[i];
+      const res = await request(app)
+        .post('/api/v1/orders/authorize')
+        .set('X-VelozTix-API-Key', testConfig.apiKey)
+        .set('Idempotency-Key', `idemp_tc11_bad_${i}`)
+        .send({
+          event_id: 'evt-cyberfest-26',
+          items: [{ ticket_tier_id: 'general', quantity: 1, unit_price_bs: 360.0 }],
+          buyer_pii: {
+            full_name: testCase.fullName,
+            national_id: `V-279990${String(i).padStart(2, '0')}`,
+            phone_number: `+5841499900${String(i).padStart(2, '0')}`,
+            email: `tc11_bad_${i}@ucab.edu.ve`,
+          },
+          telemetry: baseTelemetry,
+        });
+
+      assert.strictEqual(
+        res.status,
+        400,
+        `Falló rechazo HTTP 400 para caso: ${testCase.label}`
+      );
+      assert.strictEqual(
+        res.body.error_code,
+        'INVALID_FULL_NAME',
+        `error_code esperado INVALID_FULL_NAME para caso: ${testCase.label}`
+      );
+
+      // Verificar cero impacto en inventario, ORDERS y BUYERS_PII_VAULT
+      const stockAfterBad = container.redis.getStock('evt-cyberfest-26');
+      assert.strictEqual(stockAfterBad?.availableStock, stockBefore.availableStock);
+      assert.strictEqual(stockAfterBad?.reservedStock, stockBefore.reservedStock);
+      assert.strictEqual(container.orderRepo.findAll().length, ordersBeforeCount);
+      const vaultAfterBad = db
+        .prepare('SELECT COUNT(*) AS cnt FROM BUYERS_PII_VAULT')
+        .get() as { cnt: number };
+      assert.strictEqual(vaultAfterBad.cnt, vaultBeforeRow.cnt);
+    }
+
+    // Caso válido: nombre con acentos, ñ y espacios múltiples internos normalizados
+    const validRes = await request(app)
+      .post('/api/v1/orders/authorize')
+      .set('X-VelozTix-API-Key', testConfig.apiKey)
+      .set('Idempotency-Key', 'idemp_tc11_valid_name')
+      .send({
+        event_id: 'evt-cyberfest-26',
+        items: [{ ticket_tier_id: 'general', quantity: 1, unit_price_bs: 360.0 }],
+        buyer_pii: {
+          full_name: '  María   José   Peña  ',
+          national_id: 'V-27888999',
+          phone_number: '+584148889999',
+          email: 'maria.pena@ucab.edu.ve',
+        },
+        telemetry: baseTelemetry,
+      });
+
+    assert.strictEqual(validRes.status, 201);
+    assert.strictEqual(validRes.body.status, 'AUTHORIZED');
+    assert.ok(validRes.body.order_id);
+  });
 });
