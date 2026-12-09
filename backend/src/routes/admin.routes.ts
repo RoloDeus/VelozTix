@@ -45,7 +45,13 @@ const ALLOWED_AUDIT_EVENT_TYPES = new Set<AuditEventType>([
  */
 export function sanitizeCsvCell(value: unknown): string {
   const raw = value === null || value === undefined ? '' : String(value);
-  const formulaSafe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  // Defensa en profundidad: neutralizar markup HTML y caracteres de control además de prefijos de fórmula
+  const markupSafe = raw
+    .replace(/<[^>]*>/g, '')
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/g, '');
+  const formulaSafe = /^[\s]*[=+\-@\t\r]/.test(markupSafe)
+    ? `'${markupSafe}`
+    : markupSafe;
   if (/[",\n\r]/.test(formulaSafe)) {
     return `"${formulaSafe.replace(/"/g, '""')}"`;
   }

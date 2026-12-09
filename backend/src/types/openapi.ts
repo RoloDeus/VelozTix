@@ -17,6 +17,7 @@ export interface WebBehaviorTelemetryDto {
 }
 
 export interface BuyerPiiDto {
+  full_name?: string;
   national_id: string;
   phone_number: string;
   email: string;

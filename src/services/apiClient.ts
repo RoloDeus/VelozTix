@@ -557,6 +557,7 @@ export async function createTicketReservation(
       },
     ],
     buyer_pii: {
+      full_name: buyer.fullName,
       national_id: nationalId,
       phone_number: phoneNumber,
       email: buyer.email,
@@ -609,6 +610,12 @@ export async function createTicketReservation(
           },
           body: JSON.stringify(authorizePayload),
         });
+      } else if (errBody?.error_code === 'INVALID_FULL_NAME' || errBody?.error_code === 'INVALID_INPUT') {
+        isBackendLive = true;
+        throw new Error(
+          errBody?.message ||
+            'El nombre y apellido ingresado no cumple con la política de validación.'
+        );
       }
     }
 

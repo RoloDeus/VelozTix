@@ -4,6 +4,7 @@ import { InMemoryRedisService } from '../services/redis-simulator.service.js';
 import { createAuthMiddleware } from '../middlewares/auth.middleware.js';
 import { createIdempotencyMiddleware } from '../middlewares/idempotency.middleware.js';
 import { OrderAuthorizationRequestDto } from '../types/openapi.js';
+import { validateFullName } from '../utils/nameValidator.js';
 
 const UNSAFE_HTML_XSS_PATTERN = /[<>]|javascript\s*:|vbscript\s*:|on[a-z]+\s*=/i;
 const ORDER_ID_PATTERN = /^[a-zA-Z0-9_-]{3,64}$/;
@@ -46,6 +47,23 @@ export function createOrdersRouter(
               'Parámetros obligatorios faltantes o con formato inválido (event_id, items, buyer_pii, telemetry).',
           });
           return;
+        }
+
+        // Validación estricta por lista blanca de full_name antes de cualquier procesamiento o sanitización
+        const rawFullName =
+          dto.buyer_pii && 'full_name' in dto.buyer_pii
+            ? dto.buyer_pii.full_name
+            : (dto as unknown as Record<string, unknown>)?.full_name;
+        if (rawFullName !== undefined) {
+          const nameCheck = validateFullName(rawFullName);
+          if (!nameCheck.valid) {
+            res.status(400).json({
+              error_code: nameCheck.errorCode,
+              message: nameCheck.message,
+            });
+            return;
+          }
+          dto.buyer_pii.full_name = nameCheck.normalized;
         }
 
         if (

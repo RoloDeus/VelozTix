@@ -357,4 +357,68 @@ describe('VelozTix Security DAST Suite - Controles Dinámicos HTTP (Equipo 3)', 
     assert.strictEqual(statusText.includes('V-25999111'), false);
     assert.strictEqual(statusText.includes('dast_privacidad@ucab.edu.ve'), false);
   });
+
+  it('DAST-08: Rechaza con HTTP 400 (INVALID_FULL_NAME) payloads XSS, SQLi, control y Formula/CSV Injection en full_name sin filtrar stack traces ni insertar PII', async () => {
+    const eventsBefore = (await (await fetch(`${baseUrl}/api/v1/events`)).json()) as any[];
+    const targetBefore = eventsBefore.find((e) => e.event_id === 'evt-cyberfest-26');
+    const ordersBefore = (await (await fetch(`${baseUrl}/api/v1/orders`)).json()) as any[];
+
+    const maliciousFullNames = [
+      '<script>alert(1)</script> Perez',
+      '<img src=x onerror=alert(1)> Gomez',
+      "Juan' OR '1'='1",
+      'Pedro; DROP TABLE ORDERS;--',
+      '=CMD|\' /C calc\'!A0',
+      '=HYPERLINK("http://evil") Perez',
+      '+CMD|calc Perez',
+      '@SUM(1+1) Perez',
+      'Maria\r\nInjected Header',
+    ];
+
+    for (let i = 0; i < maliciousFullNames.length; i += 1) {
+      const payloadName = maliciousFullNames[i];
+      const res = await fetch(`${baseUrl}/api/v1/orders/authorize`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-VelozTix-API-Key': apiKey,
+          'Idempotency-Key': `dast-fullname-${i}-${crypto.randomUUID()}`,
+        },
+        body: JSON.stringify({
+          event_id: 'evt-cyberfest-26',
+          items: [{ ticket_tier_id: 'general', quantity: 1, unit_price_bs: 360.0 }],
+          buyer_pii: {
+            full_name: payloadName,
+            national_id: `V-2910010${i}`,
+            phone_number: `+58414100100${i}`,
+            email: `dast08_${i}@ucab.edu.ve`,
+          },
+          telemetry: {
+            dwell_time: 22000,
+            scroll_depth: 80,
+            checkout_fill_time_ms: 7800,
+            keystroke_dynamics: { avg_flight_time_ms: 112, cursor_linearity_index: 0.25 },
+            copy_paste_flag: false,
+            tab_switch_count: 0,
+            device_fingerprint: 'dfp_dast08',
+          },
+        }),
+      });
+
+      assert.strictEqual(res.status, 400, `Payload no rechazado con 400: ${payloadName}`);
+      const rawText = await res.text();
+      assert.doesNotMatch(rawText, /SQLITE|stack|node_modules|at\s+\w+/i);
+      assert.strictEqual(rawText.includes('<script>'), false);
+      assert.strictEqual(rawText.includes('<img'), false);
+      const parsed = JSON.parse(rawText);
+      assert.strictEqual(parsed.error_code, 'INVALID_FULL_NAME');
+    }
+
+    const eventsAfter = (await (await fetch(`${baseUrl}/api/v1/events`)).json()) as any[];
+    const targetAfter = eventsAfter.find((e) => e.event_id === 'evt-cyberfest-26');
+    const ordersAfter = (await (await fetch(`${baseUrl}/api/v1/orders`)).json()) as any[];
+
+    assert.strictEqual(targetAfter.available_stock, targetBefore.available_stock);
+    assert.strictEqual(ordersAfter.length, ordersBefore.length);
+  });
 });

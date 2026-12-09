@@ -65,11 +65,17 @@ paths:
               schema:
                 $ref: '#/components/schemas/OrderAuthorizationResponse'
         '400':
-          description: Error de validación en los parámetros de la orden o telemetría incompleta.
+          description: Error de validación en los parámetros de la orden, telemetría incompleta o `full_name` rechazado por lista blanca (`INVALID_FULL_NAME`: XSS, SQLi, caracteres de control, Formula/CSV Injection, longitud fuera de 3-80 o menos de dos palabras).
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
+              examples:
+                invalidFullName:
+                  summary: Rechazo estricto por lista blanca de full_name
+                  value:
+                    error_code: "INVALID_FULL_NAME"
+                    message: "El nombre y apellido contiene etiquetas o patrones HTML/script no permitidos."
         '403':
           description: Orden rechazada en tiempo real por el Motor de IA Antifraude (`REJECT_BOT` - Detección de Scalping, Bot o Anomalía de Sesión). No se compromete el inventario.
           content:
@@ -370,6 +376,16 @@ components:
             - phone_number
             - email
           properties:
+            full_name:
+              type: string
+              minLength: 3
+              maxLength: 80
+              pattern: '^[A-Za-zÁÉÍÓÚáéíóúÑñÜü]+(?: [A-Za-zÁÉÍÓÚáéíóúÑñÜü]+)+$'
+              description: |
+                Nombre y apellido del comprador validado por lista blanca estricta (3 a 80 caracteres, mínimo dos palabras,
+                solo letras latinas, acentos españoles y espacios simples). Rechaza con HTTP 400 (`INVALID_FULL_NAME`)
+                cualquier vector XSS/HTML, metacaracteres SQL, caracteres de control ASCII o prefijos de Formula/CSV Injection (`=`, `+`, `-`, `@`).
+              example: "María José Peña"
             national_id:
               type: string
               description: Documento de identidad (Cédula), enmascarado en interfaces tras su ingreso.
