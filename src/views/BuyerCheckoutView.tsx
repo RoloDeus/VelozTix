@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Calendar,
   CheckCircle2,
@@ -8,6 +9,10 @@ import {
   QrCode,
   Sparkles,
 } from 'lucide-react';
+import type {
+  SuspiciousFieldsState,
+  TelemetryFieldName,
+} from '../hooks/useBehavioralTelemetry';
 import {
   BCV_RATE_BS,
   BcvExchangeRateInfo,
@@ -31,9 +36,12 @@ interface BuyerCheckoutViewProps {
   quantity: number;
   form: BuyerCheckoutForm;
   onChangeForm: (next: BuyerCheckoutForm) => void;
-  onFieldFocus: () => void;
-  onFieldKeyDown: (key: string) => void;
-  onFieldPaste: () => void;
+  onFieldFocus: (field?: TelemetryFieldName) => void;
+  onFieldKeyDown: (key: string, field?: TelemetryFieldName) => void;
+  onFieldPaste: (field?: TelemetryFieldName) => void;
+  onFieldChange?: (field: TelemetryFieldName, valueLength: number) => void;
+  onFieldBlur?: (field: TelemetryFieldName, valueLength: number) => void;
+  suspiciousFields?: Partial<SuspiciousFieldsState>;
   onBack: () => void;
   onGenerateOrder: () => void;
   isSubmitting: boolean;
@@ -49,6 +57,9 @@ export const BuyerCheckoutView: React.FC<BuyerCheckoutViewProps> = ({
   onFieldFocus,
   onFieldKeyDown,
   onFieldPaste,
+  onFieldChange,
+  onFieldBlur,
+  suspiciousFields,
   onBack,
   onGenerateOrder,
   isSubmitting,
@@ -58,6 +69,9 @@ export const BuyerCheckoutView: React.FC<BuyerCheckoutViewProps> = ({
   const [localValidationError, setLocalValidationError] = useState<
     string | null
   >(null);
+  const [hasInvalidNameChars, setHasInvalidNameChars] = useState<boolean>(false);
+  const [showNameStructureError, setShowNameStructureError] =
+    useState<boolean>(false);
 
   const activeRateBs = bcvRate?.rate_bs ?? BCV_RATE_BS;
   const pricing = calculateVelozTixPricing(event.priceUsd, quantity, activeRateBs);
@@ -71,12 +85,27 @@ export const BuyerCheckoutView: React.FC<BuyerCheckoutViewProps> = ({
   const isPhoneValid = isValidPhoneDigits(form.phoneDigits);
   const isEmailValid = isValidEmail(form.email);
 
+  const isNameSuspicious = Boolean(suspiciousFields?.full_name);
+
   const isFormValid =
     isNameValid && isCedulaValid && isPhoneValid && isEmailValid;
 
+  const resolveTelemetryField = (
+    target: EventTarget | null
+  ): TelemetryFieldName | undefined => {
+    if (target instanceof HTMLElement && target.id === 'buyer-name') {
+      return 'full_name';
+    }
+    return undefined;
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isNameSuspicious) {
+      return;
+    }
     if (!isNameValid) {
+      setShowNameStructureError(true);
       setLocalValidationError(
         'Ingresa tu nombre y apellido usando solo letras (ej. María Fernanda Gómez).'
       );
@@ -151,9 +180,11 @@ export const BuyerCheckoutView: React.FC<BuyerCheckoutViewProps> = ({
 
             <form
               onSubmit={handleSubmit}
-              onFocusCapture={onFieldFocus}
-              onKeyDownCapture={(e) => onFieldKeyDown(e.key)}
-              onPasteCapture={onFieldPaste}
+              onFocusCapture={(e) => onFieldFocus(resolveTelemetryField(e.target))}
+              onKeyDownCapture={(e) =>
+                onFieldKeyDown(e.key, resolveTelemetryField(e.target))
+              }
+              onPasteCapture={(e) => onFieldPaste(resolveTelemetryField(e.target))}
               autoComplete="off"
               noValidate
               className="space-y-4"
@@ -180,20 +211,57 @@ export const BuyerCheckoutView: React.FC<BuyerCheckoutViewProps> = ({
                   autoComplete="off"
                   placeholder="Ej. María Fernanda Gómez"
                   value={form.fullName}
+                  aria-invalid={isNameSuspicious ? 'true' : 'false'}
+                  aria-describedby={
+                    isNameSuspicious ? 'buyer-name-suspicious-alert' : undefined
+                  }
                   onChange={(e) => {
                     setLocalValidationError(null);
+                    setShowNameStructureError(false);
+                    setHasInvalidNameChars(
+                      /[^A-Za-zÁÉÍÓÚÜÑáéíóúüñ\s]/.test(e.target.value)
+                    );
+                    const sanitized = sanitizePersonNameInput(e.target.value, 80);
+                    onFieldChange?.('full_name', sanitized.length);
                     onChangeForm({
                       ...form,
-                      fullName: sanitizePersonNameInput(e.target.value, 80),
+                      fullName: sanitized,
                     });
                   }}
+                  onBlur={(e) => {
+                    const currentVal = e.currentTarget.value;
+                    setHasInvalidNameChars(false);
+                    setShowNameStructureError(
+                      currentVal.trim().length > 0 && !isValidPersonName(currentVal)
+                    );
+                    onFieldBlur?.('full_name', currentVal.length);
+                  }}
                   className={`w-full rounded-xl border bg-zinc-950 px-4 py-3 text-sm text-white placeholder-zinc-500 focus:outline-none ${
-                    form.fullName.length > 0 && !isNameValid
-                      ? 'border-amber-500/60 focus:border-amber-400'
-                      : 'border-zinc-800 focus:border-violet-500'
+                    isNameSuspicious
+                      ? 'border-amber-500/80 focus:border-amber-400'
+                      : hasInvalidNameChars ||
+                          (showNameStructureError && !isNameValid)
+                        ? 'border-amber-500/60 focus:border-amber-400'
+                        : 'border-zinc-800 focus:border-violet-500'
                   }`}
                 />
-                {form.fullName.length > 0 && !isNameValid && (
+                {isNameSuspicious && (
+                  <div
+                    id="buyer-name-suspicious-alert"
+                    role="alert"
+                    className="mt-2 flex items-start gap-2 rounded-xl border border-amber-500/50 bg-amber-950/50 px-3.5 py-2.5 text-xs font-medium text-amber-200"
+                  >
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                    <span>
+                      Comportamiento sospechoso en la entrada del nombre, por favor ingréselo manualmente y vuelva a intentar.
+                    </span>
+                  </div>
+                )}
+                {!isNameSuspicious &&
+                  (hasInvalidNameChars ||
+                    (showNameStructureError &&
+                      form.fullName.length > 0 &&
+                      !isNameValid)) && (
                   <p className="mt-1 text-[11px] text-amber-400">
                     Ingresa nombre y apellido usando únicamente letras (sin
                     números ni caracteres especiales).
@@ -384,7 +452,7 @@ export const BuyerCheckoutView: React.FC<BuyerCheckoutViewProps> = ({
 
               <button
                 type="submit"
-                disabled={!isFormValid || isSubmitting}
+                disabled={!isFormValid || isSubmitting || isNameSuspicious}
                 className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-violet-600 to-emerald-500 px-6 py-4 text-base font-bold text-white shadow-lg shadow-violet-600/20 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {isSubmitting ? (

@@ -85,6 +85,7 @@ function velozTixAppSecGatewayPlugin(): Plugin {
 
 // https://vitejs.dev/config/
 export default defineConfig({
+  cacheDir: 'node_modules/.vite-public',
   plugins: [react(), velozTixAppSecGatewayPlugin()],
   server: {
     port: 5173,

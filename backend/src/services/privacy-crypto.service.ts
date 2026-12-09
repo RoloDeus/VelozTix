@@ -74,12 +74,20 @@ export class PrivacyCryptoService {
   }
 
   // ==========================================
-  // SHA-256 + Salt (Customer Hash)
+  // SHA-256 + Salt (Customer Hash con normalización canónica)
   // ==========================================
   generateCustomerHash(buyer: BuyerPiiDto): string {
-    const normDni = buyer.national_id.toUpperCase().replace(/\s+/g, '');
-    const normPhone = buyer.phone_number.replace(/\D/g, '');
-    const normEmail = buyer.email.trim().toLowerCase();
+    const rawDni = buyer.national_id.trim().toUpperCase().replace(/[\s.]+/g, '');
+    const dniMatch = rawDni.match(/^([VE])-?(\d+)$/);
+    const normDni = dniMatch ? `${dniMatch[1]}-${dniMatch[2]}` : rawDni;
+
+    const digitsPhone = buyer.phone_number.replace(/\D+/g, '');
+    const normPhone =
+      digitsPhone.length === 11 && digitsPhone.startsWith('0')
+        ? `58${digitsPhone.slice(1)}`
+        : digitsPhone;
+
+    const normEmail = buyer.email.trim().replace(/\s+/g, '').toLowerCase();
     const canonical = `${this.salt}::${normDni}|${normPhone}|${normEmail}`;
 
     const hash = crypto.createHash('sha256').update(canonical).digest('hex');

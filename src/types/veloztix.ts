@@ -67,12 +67,15 @@ export interface PagoMovilInstructions {
   qrPayload: string;
   expiresAtIso: string;
   ttlSeconds: number;
+  inventoryHoldExpiresAtIso?: string | null;
+  inventoryHoldTtlSeconds?: number;
 }
 
 export const COMMISSION_RATE = 0.045; // Esquema mixto VelozTix: 4.5% + $0.20 USD por entrada
 export const FLAT_FEE_PER_TICKET_USD = 0.2;
 export const BCV_RATE_BS = 55.0;
-export const ORDER_TTL_SECONDS = 300; // TTL unificado de reserva de inventario: 5 minutos (300 segundos)
+export const ORDER_TTL_SECONDS = 300; // Nivel 1 (Payment TTL): 5 minutos (300 segundos)
+export const INVENTORY_HOLD_TTL_SECONDS = 1200; // Nivel 2 (Soft-Lock por comprador): 20 minutos (1200 segundos)
 
 export interface BcvExchangeRateInfo {
   currency_pair: 'USD/VES';

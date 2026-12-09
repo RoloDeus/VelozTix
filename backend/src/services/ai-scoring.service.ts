@@ -9,11 +9,22 @@ export interface AiEvaluationContext {
   ipRequests5m?: number;
 }
 
+export interface AiCircuitBreakerStats {
+  state: 'OPEN' | 'CLOSED';
+  open_until_iso: string | null;
+  open_count: number;
+  fallback_count: number;
+  remote_success_count: number;
+  ai_service_url: string;
+  timeout_ms: number;
+}
+
 export interface IBehaviorAiEngine {
   evaluate(
     telemetry: WebBehaviorTelemetryDto,
     context?: AiEvaluationContext
   ): Promise<AiEvaluationDto>;
+  getCircuitBreakerStats?(): AiCircuitBreakerStats;
 }
 
 export interface BehaviorAiServiceOptions {
@@ -35,6 +46,9 @@ export class BehaviorAiService implements IBehaviorAiEngine {
   private readonly aiTimeoutMs: number;
   private readonly aiInternalToken: string;
   private readonly circuitCooldownMs = 15_000;
+  private openCount = 0;
+  private fallbackCount = 0;
+  private remoteSuccessCount = 0;
 
   constructor(options: BehaviorAiServiceOptions = {}) {
     this.aiServiceUrl = (
@@ -52,6 +66,28 @@ export class BehaviorAiService implements IBehaviorAiEngine {
     this.aiInternalToken = envToken || crypto.randomBytes(24).toString('hex');
   }
 
+  getCircuitBreakerStats(): AiCircuitBreakerStats {
+    const openUntil = BehaviorAiService.circuitOpenByUrl.get(this.aiServiceUrl) ?? 0;
+    const isOpen = Date.now() < openUntil;
+    return {
+      state: isOpen ? 'OPEN' : 'CLOSED',
+      open_until_iso: isOpen ? new Date(openUntil).toISOString() : null,
+      open_count: this.openCount,
+      fallback_count: this.fallbackCount,
+      remote_success_count: this.remoteSuccessCount,
+      ai_service_url: this.aiServiceUrl,
+      timeout_ms: this.aiTimeoutMs,
+    };
+  }
+
+  private openCircuit(): void {
+    this.openCount += 1;
+    BehaviorAiService.circuitOpenByUrl.set(
+      this.aiServiceUrl,
+      Date.now() + this.circuitCooldownMs
+    );
+  }
+
   async evaluate(
     telemetry: WebBehaviorTelemetryDto,
     context?: AiEvaluationContext
@@ -62,10 +98,12 @@ export class BehaviorAiService implements IBehaviorAiEngine {
     if (Date.now() >= openUntil && this.aiServiceUrl) {
       const mlResult = await this.tryRemoteMlInference(telemetry, context, startTime);
       if (mlResult) {
+        this.remoteSuccessCount += 1;
         return mlResult;
       }
     }
 
+    this.fallbackCount += 1;
     return this.evaluateWithTsHeuristicFallback(telemetry, context, startTime);
   }
 
@@ -103,10 +141,7 @@ export class BehaviorAiService implements IBehaviorAiEngine {
       });
 
       if (!res.ok) {
-        BehaviorAiService.circuitOpenByUrl.set(
-          this.aiServiceUrl,
-          Date.now() + this.circuitCooldownMs
-        );
+        this.openCircuit();
         return null;
       }
 
@@ -116,10 +151,7 @@ export class BehaviorAiService implements IBehaviorAiEngine {
         typeof data.risk_score !== 'number' ||
         !data.profile_tag
       ) {
-        BehaviorAiService.circuitOpenByUrl.set(
-          this.aiServiceUrl,
-          Date.now() + this.circuitCooldownMs
-        );
+        this.openCircuit();
         return null;
       }
 
@@ -134,10 +166,7 @@ export class BehaviorAiService implements IBehaviorAiEngine {
         decision_mode: data.decision_mode || 'HYBRID_ML_POLICY_GUARD',
       };
     } catch {
-      BehaviorAiService.circuitOpenByUrl.set(
-        this.aiServiceUrl,
-        Date.now() + this.circuitCooldownMs
-      );
+      this.openCircuit();
       return null;
     }
   }

@@ -8,6 +8,7 @@ import {
   CreateNewEventInput,
   EventItem,
   FLAT_FEE_PER_TICKET_USD,
+  INVENTORY_HOLD_TTL_SECONDS,
   OrderCommercialStatus,
   ORDER_TTL_SECONDS,
   PosterTheme,
@@ -532,10 +533,11 @@ export async function createTicketReservation(
     throw new Error('No quedan suficientes cupos disponibles para esta cantidad.');
   }
 
+  const activeRateBs = currentBcvRateInfo.rate_bs || BCV_RATE_BS;
   const pricing = calculateVelozTixPricing(
     event.priceUsd,
     quantity,
-    currentBcvRateInfo.rate_bs
+    activeRateBs
   );
   const maskedCedulaValue = maskCedula(buyer.docPrefix, buyer.cedulaDigits);
   const maskedPhoneValue = maskPhone(buyer.phonePrefix, buyer.phoneDigits);
@@ -545,13 +547,13 @@ export async function createTicketReservation(
   const phoneNumber = `+58${buyer.phonePrefix.replace(/^0/, '')}${buyer.phoneDigits}`;
   const clientOrderId = `VT-${Math.floor(85000 + Math.random() * 14999)}`;
 
-  const authorizePayload = {
+  const buildAuthorizePayload = (rateBs: number) => ({
     event_id: event.id,
     items: [
       {
         ticket_tier_id: 'general',
         quantity,
-        unit_price_bs: event.priceBs,
+        unit_price_bs: Math.round(event.priceUsd * rateBs * 100) / 100,
       },
     ],
     buyer_pii: {
@@ -578,12 +580,13 @@ export async function createTicketReservation(
       tab_switch_count: telemetry.tab_switch_count,
       device_fingerprint: telemetry.device_fingerprint || 'dfp_web_client',
     },
-  };
+  });
 
   // Intento de conexión al Backend Merchant real (POST /api/v1/orders/authorize)
   try {
-    const secureHeaders = await buildSecureRequestHeaders(authorizePayload);
-    const response = await fetch(`${BACKEND_BASE_URL}/orders/authorize`, {
+    let authorizePayload = buildAuthorizePayload(activeRateBs);
+    let secureHeaders = await buildSecureRequestHeaders(authorizePayload);
+    let response = await fetch(`${BACKEND_BASE_URL}/orders/authorize`, {
       method: 'POST',
       headers: {
         ...secureHeaders,
@@ -592,12 +595,38 @@ export async function createTicketReservation(
       body: JSON.stringify(authorizePayload),
     });
 
+    if (response.status === 400) {
+      const errBody = await response.clone().json().catch(() => null);
+      if (errBody?.error_code === 'PRICE_TAMPERING_DETECTED') {
+        const refreshedBcv = await fetchLiveBcvRate();
+        authorizePayload = buildAuthorizePayload(refreshedBcv.rate_bs);
+        secureHeaders = await buildSecureRequestHeaders(authorizePayload);
+        response = await fetch(`${BACKEND_BASE_URL}/orders/authorize`, {
+          method: 'POST',
+          headers: {
+            ...secureHeaders,
+            'X-VelozTix-API-Key': API_KEY,
+          },
+          body: JSON.stringify(authorizePayload),
+        });
+      }
+    }
+
     if (response.status === 403) {
       isBackendLive = true;
       blockedBotsCount += 1;
       protectedTicketsLocal += quantity;
       localEvaluatedSessions += 1;
       throw new Error(BOT_BLOCKED_UI_MESSAGE);
+    }
+
+    if (response.status === 409) {
+      isBackendLive = true;
+      const conflictData = await response.json().catch(() => null);
+      throw new Error(
+        conflictData?.message ||
+          'No hay stock disponible suficiente para completar la orden.'
+      );
     }
 
     if (response.status === 201) {
@@ -657,6 +686,9 @@ export async function createTicketReservation(
           qrPayload: dynamicQrString,
           expiresAtIso: authData.expires_at,
           ttlSeconds: authData.qr_dynamic_payload?.ttl_seconds || ORDER_TTL_SECONDS,
+          inventoryHoldExpiresAtIso: authData.inventory_hold_expires_at ?? null,
+          inventoryHoldTtlSeconds:
+            authData.inventory_hold_ttl_seconds ?? INVENTORY_HOLD_TTL_SECONDS,
         },
         gatePassQr: '',
         reconciled: false,
@@ -670,7 +702,11 @@ export async function createTicketReservation(
       return connectedOrder;
     }
   } catch (err: any) {
-    if (err.message && err.message.includes('actividad inusual')) {
+    if (
+      err?.message &&
+      (err.message.includes('actividad inusual') ||
+        err.message.includes('stock disponible'))
+    ) {
       throw err;
     }
     isBackendLive = false;
@@ -736,6 +772,10 @@ export async function createTicketReservation(
       qrPayload: `PAGO_MOVIL|BANCO:0105|RIF:J504829103|TEL:04142889010|MONTO_BS:${pricing.totalBs.toFixed(2)}|MONTO_USD:${pricing.totalUsd.toFixed(2)}|REF:${clientOrderId}`,
       expiresAtIso,
       ttlSeconds,
+      inventoryHoldExpiresAtIso: new Date(
+        Date.now() + INVENTORY_HOLD_TTL_SECONDS * 1000
+      ).toISOString(),
+      inventoryHoldTtlSeconds: INVENTORY_HOLD_TTL_SECONDS,
     },
     gatePassQr: '',
     reconciled: false,

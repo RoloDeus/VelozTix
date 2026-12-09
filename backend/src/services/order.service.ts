@@ -7,7 +7,7 @@ import {
 import { PrivacyCryptoService } from './privacy-crypto.service.js';
 import { IBehaviorAiEngine } from './ai-scoring.service.js';
 import { IBcvRateService } from './bcv-rate.service.js';
-import { IIsoSwitchGateway } from './iso8583-switch.service.js';
+import { IInstaWebGatewayAdapter } from './instaweb-adapter.service.js';
 import { OrderRepository } from '../db/repositories/order.repository.js';
 import { EventRepository } from '../db/repositories/event.repository.js';
 import { MerchantRepository } from '../db/repositories/merchant.repository.js';
@@ -29,7 +29,7 @@ export class OrderService {
     private redis: InMemoryRedisService,
     private cryptoService: PrivacyCryptoService,
     private aiEngine: IBehaviorAiEngine,
-    private isoSwitch: IIsoSwitchGateway,
+    private instaWebAdapter: IInstaWebGatewayAdapter,
     private orderRepo: OrderRepository,
     private eventRepo: EventRepository,
     private merchantRepo: MerchantRepository,
@@ -53,6 +53,7 @@ export class OrderService {
       this.orderRepo.updateStatus(orderId, 'REVERSED', null, nowIso);
 
       const auditTraceId = `aud_rev_${crypto.randomBytes(4).toString('hex')}`;
+      const hold = this.redis.getInventoryHold(order.event_id, order.customer_hash);
       this.auditRepo.insert({
         audit_trace_id: auditTraceId,
         order_id: orderId,
@@ -62,8 +63,12 @@ export class OrderService {
         mti_code: '0400',
         de11_stan: order.de11_stan,
         de37_rrn: order.de37_rrn,
-        de39_response_code: '54', // Expired card / expired hold
-        metadata_snapshot: JSON.stringify({ reason: 'TTL_EXPIRED_300S' }),
+        de39_response_code: '54', // Expired card / expired payment hold
+        metadata_snapshot: JSON.stringify({
+          reason: 'TTL_EXPIRED_300S',
+          soft_lock_active: Boolean(hold),
+          inventory_hold_expires_at: hold ? new Date(hold.expiresAtMs).toISOString() : null,
+        }),
         created_at_utc: nowIso,
       });
     }
@@ -242,13 +247,14 @@ export class OrderService {
       };
     }
 
-    // 5. Atomic Stock Reservation (TTL estandarizado: 300s / 05:00 min)
+    // 5. Atomic Stock Reservation (Doble TTL: Pago 300s + Soft-Lock 1200s por customer_hash)
     const orderId = `ord_vz_${Math.floor(10000000 + Math.random() * 89999999)}`;
     const reserved = this.redis.reserveStock(
       event.event_id,
       orderId,
       totalQty,
-      RESERVATION_TTL_SECONDS
+      RESERVATION_TTL_SECONDS,
+      customerHash
     );
     if (!reserved) {
       return {
@@ -259,13 +265,18 @@ export class OrderService {
       };
     }
 
-    // 6. ISO 8583 Authorization Request (MTI 0100 -> 0110) — [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]
-    // Simulador propio que emula el contrato de mediación sin utilizar endpoints privados de la API real de InstaPago.
-    const isoTrace = await this.isoSwitch.requestAuthorization({
-      merchantId: merchant.merchant_id,
-      amountBs: grossAmountBs,
+    // 6. Intención de cobro Pago Móvil vía adaptador InstaWeb (encapsula MTI 0100 -> 0110) — [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]
+    // Emula la frontera comercial REST/JSON sin utilizar endpoints privados de la API real de InstaPago.
+    const paymentIntent = await this.instaWebAdapter.registerMobilePaymentIntent({
       orderId,
+      merchantId: merchant.merchant_id,
+      merchantBankCode: merchant.bank_code,
+      merchantTaxIdMasked: merchant.rif_masked,
+      merchantPhoneMasked: merchant.phone_masked,
+      amountBs: grossAmountBs,
+      ttlSeconds: RESERVATION_TTL_SECONDS,
     });
+    const isoTrace = paymentIntent.bank_trace;
 
     // 7. Dynamic QR Payload & Signature (TTL exacto de 300s / 05:00 min)
     const ttlSeconds = RESERVATION_TTL_SECONDS;
@@ -338,6 +349,11 @@ export class OrderService {
       created_at_utc: nowIso,
     });
 
+    const activeHold = this.redis.getInventoryHold(event.event_id, customerHash);
+    const holdRemainingSec = activeHold
+      ? Math.max(0, Math.floor((activeHold.expiresAtMs - this.clock.nowMs()) / 1000))
+      : 0;
+
     return {
       success: true,
       response: {
@@ -349,6 +365,10 @@ export class OrderService {
         iso8583_trace: isoTrace,
         qr_dynamic_payload: qrDynamicPayload,
         expires_at: expiresAtIso,
+        inventory_hold_expires_at: activeHold
+          ? new Date(activeHold.expiresAtMs).toISOString()
+          : null,
+        inventory_hold_ttl_seconds: holdRemainingSec,
       },
     };
   }
@@ -373,6 +393,14 @@ export class OrderService {
       }
     }
 
+    const activeHold = this.redis.getInventoryHold(
+      order.event_id,
+      order.customer_hash
+    );
+    const holdRemainingSec = activeHold
+      ? Math.max(0, Math.floor((activeHold.expiresAtMs - this.clock.nowMs()) / 1000))
+      : 0;
+
     return {
       order_id: order.order_id,
       status: order.status,
@@ -380,6 +408,10 @@ export class OrderService {
       payment_reference: order.payment_reference,
       ticket_qr: ticketQr,
       updated_at: order.updated_at,
+      inventory_hold_expires_at: activeHold
+        ? new Date(activeHold.expiresAtMs).toISOString()
+        : null,
+      inventory_hold_ttl_seconds: holdRemainingSec,
     };
   }
 }
