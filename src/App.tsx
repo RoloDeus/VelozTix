@@ -132,6 +132,9 @@ export function App() {
     recordFieldFocus,
     recordFieldKeyDown,
     recordFieldPaste,
+    recordFieldChange,
+    recordFieldBlur,
+    suspiciousFields,
     captureSnapshot,
     resetSessionTelemetry,
   } = useBehavioralTelemetry();
@@ -390,6 +393,9 @@ export function App() {
                 onFieldFocus={recordFieldFocus}
                 onFieldKeyDown={recordFieldKeyDown}
                 onFieldPaste={recordFieldPaste}
+                onFieldChange={recordFieldChange}
+                onFieldBlur={recordFieldBlur}
+                suspiciousFields={suspiciousFields}
                 onBack={() => setBuyerStep('event_detail')}
                 onGenerateOrder={handleGeneratePaymentOrder}
                 isSubmitting={isProcessing}

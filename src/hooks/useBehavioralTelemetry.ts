@@ -1,6 +1,46 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { BehavioralTelemetryVector } from '../types/veloztix';
 import { generateDeviceFingerprint } from '../utils/privacyCrypto';
+
+export type TelemetryFieldName = 'full_name';
+
+export type SuspiciousFieldsState = Record<TelemetryFieldName, boolean>;
+
+interface FieldBehaviorTracker {
+  firstFocusAt: number | null;
+  firstInputAt: number | null;
+  lastKeyAt: number | null;
+  interKeyIntervals: number[];
+  organicKeystrokes: number;
+  pendingKeystrokesSinceChange: number;
+  pasted: boolean;
+  suddenBurst: boolean;
+  lastValueLength: number;
+  awaitingManualReentry: boolean;
+  manualReentryKeystrokes: number;
+}
+
+function createFieldTracker(): FieldBehaviorTracker {
+  return {
+    firstFocusAt: null,
+    firstInputAt: null,
+    lastKeyAt: null,
+    interKeyIntervals: [],
+    organicKeystrokes: 0,
+    pendingKeystrokesSinceChange: 0,
+    pasted: false,
+    suddenBurst: false,
+    lastValueLength: 0,
+    awaitingManualReentry: false,
+    manualReentryKeystrokes: 0,
+  };
+}
+
+const MIN_HUMAN_AVG_INTER_KEY_MS = 25;
+const MIN_HUMAN_FILL_TIME_MS = 350;
+const MIN_LENGTH_FOR_SPEED_CHECK = 6;
+const BURST_CHAR_THRESHOLD = 4;
+const MANUAL_RECOVERY_KEYSTROKES = 3;
 
 function createSessionId(): string {
   const rand = Math.random().toString(36).substring(2, 10);
@@ -8,9 +48,13 @@ function createSessionId(): string {
 }
 
 export interface UseBehavioralTelemetryReturn {
-  recordFieldFocus: () => void;
-  recordFieldKeyDown: (key: string) => void;
-  recordFieldPaste: () => void;
+  recordFieldFocus: (field?: TelemetryFieldName) => void;
+  recordFieldKeyDown: (key: string, field?: TelemetryFieldName) => void;
+  recordFieldPaste: (field?: TelemetryFieldName) => void;
+  recordFieldChange: (field: TelemetryFieldName, valueLength: number) => void;
+  recordFieldBlur: (field: TelemetryFieldName, valueLength: number) => void;
+  suspiciousFields: SuspiciousFieldsState;
+  clearFieldSuspicion: (field: TelemetryFieldName) => void;
   captureSnapshot: () => BehavioralTelemetryVector;
   resetSessionTelemetry: () => void;
 }
@@ -36,6 +80,13 @@ export function useBehavioralTelemetry(): UseBehavioralTelemetryReturn {
   const tabSwitchCountRef = useRef<number>(0);
   const pointerEventsCountRef = useRef<number>(0);
   const interactionSpeedRef = useRef<number>(0);
+
+  const [suspiciousFields, setSuspiciousFields] = useState<SuspiciousFieldsState>({
+    full_name: false,
+  });
+  const fieldTrackersRef = useRef<Record<TelemetryFieldName, FieldBehaviorTracker>>({
+    full_name: createFieldTracker(),
+  });
 
   const lastActiveTickRef = useRef<number>(performance.now());
   const lastTabSwitchTimeRef = useRef<number>(0);
@@ -159,41 +210,181 @@ export function useBehavioralTelemetry(): UseBehavioralTelemetryReturn {
     };
   }, []);
 
-  const recordFieldFocus = useCallback(() => {
-    if (firstCheckoutFocusRef.current === null) {
-      firstCheckoutFocusRef.current = performance.now();
-    }
+  const clearFieldSuspicion = useCallback((field: TelemetryFieldName) => {
+    fieldTrackersRef.current[field] = createFieldTracker();
+    setSuspiciousFields((prev) => (prev[field] ? { ...prev, [field]: false } : prev));
   }, []);
 
-  const recordFieldKeyDown = useCallback((key: string) => {
+  const flagFieldSuspicious = useCallback((field: TelemetryFieldName) => {
+    const tracker = fieldTrackersRef.current[field];
+    tracker.awaitingManualReentry = true;
+    tracker.manualReentryKeystrokes = 0;
+    setSuspiciousFields((prev) => (prev[field] ? prev : { ...prev, [field]: true }));
+  }, []);
+
+  const recordFieldFocus = useCallback((field?: TelemetryFieldName) => {
     const now = performance.now();
     if (firstCheckoutFocusRef.current === null) {
       firstCheckoutFocusRef.current = now;
     }
-
-    if (key === 'Backspace' || key === 'Delete') {
-      backspaceCorrectionsRef.current += 1;
+    if (field) {
+      const tracker = fieldTrackersRef.current[field];
+      if (tracker.firstFocusAt === null) {
+        tracker.firstFocusAt = now;
+      }
     }
+  }, []);
 
-    if (key.length === 1 || key === 'Backspace') {
-      keystrokesCountRef.current += 1;
-      if (lastKeyTimestampRef.current !== null) {
-        const diff = now - lastKeyTimestampRef.current;
-        if (diff > 1 && diff < 3500) {
-          interKeyIntervalsRef.current.push(diff);
+  const recordFieldKeyDown = useCallback(
+    (key: string, field?: TelemetryFieldName) => {
+      const now = performance.now();
+      if (firstCheckoutFocusRef.current === null) {
+        firstCheckoutFocusRef.current = now;
+      }
+
+      if (key === 'Backspace' || key === 'Delete') {
+        backspaceCorrectionsRef.current += 1;
+      }
+
+      if (key.length === 1 || key === 'Backspace') {
+        keystrokesCountRef.current += 1;
+        if (lastKeyTimestampRef.current !== null) {
+          const diff = now - lastKeyTimestampRef.current;
+          if (diff > 1 && diff < 3500) {
+            interKeyIntervalsRef.current.push(diff);
+          }
+        }
+        lastKeyTimestampRef.current = now;
+      }
+
+      if (field) {
+        const tracker = fieldTrackersRef.current[field];
+        if (tracker.firstFocusAt === null) {
+          tracker.firstFocusAt = now;
+        }
+        if (key.length === 1) {
+          if (tracker.firstInputAt === null) {
+            tracker.firstInputAt = now;
+          }
+          tracker.organicKeystrokes += 1;
+          tracker.pendingKeystrokesSinceChange += 1;
+
+          let isOrganicInterval = true;
+          if (tracker.lastKeyAt !== null) {
+            const fieldDiff = now - tracker.lastKeyAt;
+            if (fieldDiff > 1 && fieldDiff < 3500) {
+              tracker.interKeyIntervals.push(fieldDiff);
+            }
+            if (fieldDiff < MIN_HUMAN_AVG_INTER_KEY_MS) {
+              isOrganicInterval = false;
+            }
+          }
+          tracker.lastKeyAt = now;
+
+          if (tracker.awaitingManualReentry && isOrganicInterval) {
+            tracker.manualReentryKeystrokes += 1;
+          }
         }
       }
-      lastKeyTimestampRef.current = now;
-    }
-  }, []);
+    },
+    []
+  );
 
-  const recordFieldPaste = useCallback(() => {
-    if (firstCheckoutFocusRef.current === null) {
-      firstCheckoutFocusRef.current = performance.now();
-    }
-    copyPasteFlagRef.current = true;
-    pasteEventsCountRef.current += 1;
-  }, []);
+  const recordFieldPaste = useCallback(
+    (field?: TelemetryFieldName) => {
+      if (firstCheckoutFocusRef.current === null) {
+        firstCheckoutFocusRef.current = performance.now();
+      }
+      copyPasteFlagRef.current = true;
+      pasteEventsCountRef.current += 1;
+
+      if (field) {
+        const tracker = fieldTrackersRef.current[field];
+        tracker.pasted = true;
+        flagFieldSuspicious(field);
+      }
+    },
+    [flagFieldSuspicious]
+  );
+
+  const recordFieldChange = useCallback(
+    (field: TelemetryFieldName, valueLength: number) => {
+      const tracker = fieldTrackersRef.current[field];
+      const delta = valueLength - tracker.lastValueLength;
+
+      if (valueLength === 0 || (delta <= -3 && valueLength <= 2)) {
+        const wasAwaiting = tracker.awaitingManualReentry;
+        const fresh = createFieldTracker();
+        fresh.awaitingManualReentry = wasAwaiting;
+        if (valueLength > 0) {
+          fresh.lastValueLength = valueLength;
+          fresh.organicKeystrokes = 1;
+          fresh.manualReentryKeystrokes = wasAwaiting ? 1 : 0;
+          fresh.firstInputAt = performance.now();
+          fresh.lastKeyAt = fresh.firstInputAt;
+        }
+        fieldTrackersRef.current[field] = fresh;
+        return;
+      }
+
+      if (delta >= BURST_CHAR_THRESHOLD && delta > tracker.pendingKeystrokesSinceChange + 2) {
+        tracker.suddenBurst = true;
+      }
+
+      tracker.pendingKeystrokesSinceChange = 0;
+      tracker.lastValueLength = valueLength;
+
+      if (
+        tracker.awaitingManualReentry &&
+        !tracker.pasted &&
+        !tracker.suddenBurst &&
+        tracker.manualReentryKeystrokes >= MANUAL_RECOVERY_KEYSTROKES &&
+        valueLength >= MANUAL_RECOVERY_KEYSTROKES
+      ) {
+        tracker.awaitingManualReentry = false;
+        setSuspiciousFields((prev) => (prev[field] ? { ...prev, [field]: false } : prev));
+      }
+    },
+    []
+  );
+
+  const recordFieldBlur = useCallback(
+    (field: TelemetryFieldName, valueLength: number) => {
+      if (valueLength <= 0) return;
+
+      const tracker = fieldTrackersRef.current[field];
+      const now = performance.now();
+      const intervals = tracker.interKeyIntervals;
+      const avgInterKey =
+        intervals.length > 0
+          ? intervals.reduce((sum, item) => sum + item, 0) / intervals.length
+          : null;
+      const fillTimeMs =
+        tracker.firstInputAt !== null ? now - tracker.firstInputAt : 0;
+
+      const hasNoOrganicTyping =
+        valueLength >= BURST_CHAR_THRESHOLD && tracker.organicKeystrokes <= 1;
+      const hasInhumanCadence =
+        intervals.length >= 3 &&
+        avgInterKey !== null &&
+        avgInterKey < MIN_HUMAN_AVG_INTER_KEY_MS;
+      const hasInhumanFillTime =
+        valueLength >= MIN_LENGTH_FOR_SPEED_CHECK &&
+        tracker.organicKeystrokes > 0 &&
+        fillTimeMs < MIN_HUMAN_FILL_TIME_MS;
+
+      if (
+        tracker.pasted ||
+        tracker.suddenBurst ||
+        hasNoOrganicTyping ||
+        hasInhumanCadence ||
+        hasInhumanFillTime
+      ) {
+        flagFieldSuspicious(field);
+      }
+    },
+    [flagFieldSuspicious]
+  );
 
   const captureSnapshot = useCallback((): BehavioralTelemetryVector => {
     const intervals = interKeyIntervalsRef.current;
@@ -255,12 +446,20 @@ export function useBehavioralTelemetry(): UseBehavioralTelemetryReturn {
     keystrokesCountRef.current = 0;
     backspaceCorrectionsRef.current = 0;
     pointerPathRef.current = [];
+    fieldTrackersRef.current = {
+      full_name: createFieldTracker(),
+    };
+    setSuspiciousFields({ full_name: false });
   }, []);
 
   return {
     recordFieldFocus,
     recordFieldKeyDown,
     recordFieldPaste,
+    recordFieldChange,
+    recordFieldBlur,
+    suspiciousFields,
+    clearFieldSuspicion,
     captureSnapshot,
     resetSessionTelemetry,
   };

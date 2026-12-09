@@ -261,13 +261,13 @@ export function sanitizePersonNameInput(raw: string, maxLength = 80): string {
 }
 
 /**
- * Valida que el nombre completo tenga al menos Nombre y Apellido (mínimo 2 palabras de >=2 letras)
- * compuestos exclusivamente por letras.
+ * Valida que el nombre completo tenga al menos Nombre y Apellido (palabras de >=1 letra
+ * latina con tildes/ñ, soportando iniciales) con longitud total entre 5 y 80 caracteres.
  */
 export function isValidPersonName(name: string): boolean {
   const trimmed = name.trim();
   if (trimmed.length < 5 || trimmed.length > 80) return false;
-  return /^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ]{2,}(?:\s+[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ]{2,})+$/.test(
+  return /^[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+(?:\s+[A-Za-zÁÉÍÓÚÜÑáéíóúüñ]+)+$/.test(
     trimmed
   );
 }
