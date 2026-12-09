@@ -77,6 +77,7 @@ export function createApp(
         'Authorization',
         'X-VelozTix-API-Key',
         'X-Admin-Token',
+        'X-Admin-Role',
         'Cache-Control',
         'Pragma',
         'Expires',

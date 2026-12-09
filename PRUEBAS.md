@@ -1,19 +1,22 @@
 # Catálogo y Guía Completa de Pruebas — VelozTix (Equipo 3)
 
-Este documento describe **todas las pruebas** implementadas en la plataforma **VelozTix (Equipo 3)**, su significado técnico-financiero bajo **SUDEBAN 641.10 y 001-21** y **PCI-DSS v4.0** (alcance delegador), la integración con el simulador propio de **InstaPago** (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`, sin usar endpoints privados de la API real), los componentes que validan y las instrucciones paso a paso para ejecutarlas.
+Este documento describe **todas las pruebas** implementadas en la plataforma **VelozTix (Equipo 3)**, su significado técnico-financiero bajo **SUDEBAN 641.10 y 001-21** y **PCI-DSS v4.0** (alcance delegador), la integración con el simulador propio de **InstaPago / InstaWeb** (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]`, sin usar endpoints privados de la API real), los componentes que validan y las instrucciones paso a paso para ejecutarlas.
 
 ---
 
-## 📋 Resumen de Suites de Prueba Disponibles
+## 📋 Resumen de Suites de Prueba Disponibles (49 Pruebas Automatizadas Backend + DAST)
 
 | Tipo de Prueba | Herramienta / Script | Cantidad | Propósito Principal |
 | :--- | :--- | :---: | :--- |
 | **Pruebas Integrales y de Seguridad** | `backend/tests/backend.spec.ts` | 19 tests | Valida criptografía PII, middlewares, endpoints REST, reglas anti-tampering y conciliación. |
-| **Matriz de Certificación Técnica** | `backend/tests/certification.test.ts` | 10 tests (TC-01 a TC-10) | Valida el ciclo de vida transaccional bancario, ISO 8583, SLA de IA y resiliencia de inventario. |
+| **Matriz de Certificación Técnica** | `backend/tests/certification.test.ts` | 12 tests (`TC-01` a `TC-11` + Soft-Lock 20 min) | Valida ciclo de vida transaccional, ISO 8583, SLA IA, resiliencia de inventario y hardening `full_name` (`TC-11`). |
+| **Validación E2E MVP y AppSec** | `backend/tests/e2e_mvp.test.ts` | 2 tests | Valida ciclo E2E completo, cabeceras HTTP defensivas, Rate Limiting `429` y error handler sin stack traces. |
+| **Portal Admin, HITL y RegTech** | `backend/tests/admin.test.ts` | 4 tests | Valida `/api/v1/admin/*`, visor `AUDIT_LEDGER`, gobernanza IA, dictámenes HITL y exportación RegTech JSON/CSV. |
+| **Cumplimiento Sesión 4 (Entrega 4)** | `backend/tests/s4_compliance.test.ts` | 4 tests (`S4-01` a `S4-04`) | Valida RBAC fail-closed (`401`/`403`), CORS estricto `:5174`, exportación RegTech 0% PII, `InstaWebAdapterService` y E2E Sesión 4. |
+| **Suite Dinámica de Seguridad HTTP (DAST)** | `backend/tests/security.dast.test.ts` | 8 tests (`DAST-01` a `DAST-08`) | Pruebas HTTP dinámicas en vivo: cabeceras, auth `401`, HMAC, bots `403`, anti-tampering, SQLi/XSS, 0% PII y `DAST-08` (`full_name`). |
 | **Benchmark de Rendimiento y Estrés** | `backend/scripts/kpi_benchmark.ts` | 200 TXS concurrentes | Evalúa latencias p95 (< 80 ms IA), rendimiento sostenido en TPS ($\ge$ 30 TPS) y concurrencia SQLite. |
 | **Baseline de IA y Dataset Sintético** | `ai_service/train_baseline.py` · `test_ai_service.py` | 2,500 muestras / 3 tests | Genera el dataset sintético normalizado, entrena el modelo `Random Forest + Isolation Forest` y valida el microservicio `FastAPI`. |
-| **Pruebas de Compilación y Tipado** | `tsc -b`, `npm run build` | Frontend + Backend | Garantiza cero errores de tipos TypeScript y empaquetado de producción limpio. |
-| **Pruebas Manuales / E2E Front-End** | Navegador (`http://localhost:5173`) | 5 flujos | Comprueba experiencia de usuario, telemetría silenciosa DOM y conmutación al modo híbrido/offline. |
+| **Pruebas de Compilación Triple** | `npm run build` · `npm run build:admin` · `npm run backend:build` | Front-End + Admin `:5174` + Backend | Garantiza cero errores de tipos TypeScript y empaquetado limpio en los 3 aplicativos. |
 
 ---
 
@@ -22,33 +25,33 @@ Este documento describe **todas las pruebas** implementadas en la plataforma **V
 Desde la raíz del proyecto:
 
 ```bash
-# 1. Ejecutar las 29 pruebas automatizadas (Integración + Certificación TC-01 a TC-10)
+# 1. Ejecutar las 41 pruebas automatizadas de Backend (Integración + TC-01 a TC-11 + E2E + Admin + Cumplimiento S4)
 npm run test:backend
 
-# 2. Ejecutar únicamente la Matriz de Certificación Técnica (TC-01 a TC-10)
-npm --prefix backend run test:cert
+# 2. Ejecutar únicamente la Matriz de Certificación Técnica (TC-01 a TC-11)
+npm run backend:test:cert
 
-# 3. Ejecutar el Benchmark de Rendimiento Transaccional (200 transacciones HTTP reales)
+# 3. Ejecutar la Suite DAST HTTP (DAST-01 a DAST-08)
+npm run test:security
+
+# 4. Verificar compilación triple (Front-End Comprador + Consola Admin :5174 + Backend)
+npm run build
+npm run build:admin
+npm run backend:build
+
+# 5. Levantar todos los servicios locales (IA :8001 + Backend :8000 + Front-End :5173 + Consola Admin :5174)
+npm run dev:all
+# O levantar únicamente la Consola de Administrador en http://localhost:5174:
+npm run dev:admin
+
+# 6. Ejecutar el Benchmark de Rendimiento Transaccional (200 transacciones HTTP reales)
 npm run benchmark
 
-# 4. Verificar compilación estricta de TypeScript en Frontend y Backend
-npm run backend:build
-npm run build
-
-# 5. Generar el Dataset Sintético Estructurado (2,500 muestras raw + normalizadas)
+# 7. Dataset Sintético, Entrenamiento y Suite Python de IA
 npm run ai:dataset
-# (o directamente: python ai_service/generate_dataset.py)
-
-# 6. Entrenar y evaluar el Algoritmo Baseline (Random Forest + Isolation Forest)
 npm run ai:train
-# (o directamente: python ai_service/train_baseline.py)
-
-# 7. Ejecutar la suite de pruebas del Motor de IA y Dataset en Python
 python ai_service/test_ai_service.py
-
-# 8. Levantar el microservicio de IA (FastAPI en http://127.0.0.1:8001)
 npm run ai:serve
-# (o directamente: python ai_service/app.py)
 ```
 
 ---
