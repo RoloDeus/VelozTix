@@ -359,9 +359,9 @@ describe('VelozTix - Matriz de Certificación Técnica (TC-01 a TC-10)', () => {
   });
 
   // ==========================================================================
-  // TC-06: Reverso automático ante expiración de los 300s de TTL
+  // TC-06: Reverso automático ante expiración de los 300s de TTL + Doble TTL 1200s
   // ==========================================================================
-  it('TC-06: Reverso automático ante expiración de los 300s de TTL (Orden pasa a REVERSED y libera el stock)', async () => {
+  it('TC-06: Reverso automático ante expiración de los 300s de TTL (Orden pasa a REVERSED conservando soft-lock 20 min y liberando stock al vencer 1200s)', async () => {
     const initialStock = container.redis.getStock('evt-cyberfest-26');
     assert.ok(initialStock);
     const initialAvailable = initialStock.availableStock;
@@ -392,8 +392,10 @@ describe('VelozTix - Matriz de Certificación Técnica (TC-01 a TC-10)', () => {
 
     const orderId = authRes.body.order_id;
     assert.strictEqual(container.redis.getStock('evt-cyberfest-26')?.reservedStock, 3);
+    assert.ok(authRes.body.inventory_hold_expires_at);
+    assert.strictEqual(authRes.body.inventory_hold_ttl_seconds, 1200);
 
-    // 2. Simular transcurso del tiempo: avanzar 301 segundos (expira el TTL de 300s)
+    // 2. Simular transcurso del tiempo: avanzar 301 segundos (expira el TTL Nivel 1 de pago de 300s)
     clock.advanceSeconds(301);
 
     // 3. Ejecutar barrido de reservas expiradas en Redis Simulator
@@ -404,17 +406,156 @@ describe('VelozTix - Matriz de Certificación Técnica (TC-01 a TC-10)', () => {
     const orderInDb = container.orderRepo.findById(orderId);
     assert.strictEqual(orderInDb?.status, 'REVERSED');
 
-    // 5. El stock reservado queda liberado y el inventario disponible restituido
-    const stockAfterSweep = container.redis.getStock('evt-cyberfest-26');
-    assert.ok(stockAfterSweep);
-    assert.strictEqual(stockAfterSweep.reservedStock, 0);
-    assert.strictEqual(stockAfterSweep.availableStock, initialAvailable);
+    // 5. Nivel 2: el soft-lock de 20 min mantiene apartado el cupo para este comprador
+    const stockAfterPaymentExpiry = container.redis.getStock('evt-cyberfest-26');
+    assert.ok(stockAfterPaymentExpiry);
+    assert.strictEqual(stockAfterPaymentExpiry.reservedStock, 3);
+    assert.strictEqual(stockAfterPaymentExpiry.availableStock, initialAvailable - 3);
 
     // 6. Traza MTI 0400 (Reversal) registrada en auditoría
     const auditLogs = container.auditRepo.findByOrderId(orderId);
     const revAudit = auditLogs.find((a) => a.event_type === 'REVERSED');
     assert.ok(revAudit);
     assert.strictEqual(revAudit.mti_code, '0400');
+
+    // 7. Avanzar otros 900 segundos (total 1201s > 1200s): vence el soft-lock y regresa al pool público
+    clock.advanceSeconds(900);
+    const stockAfterHoldExpiry = container.redis.getStock('evt-cyberfest-26');
+    assert.ok(stockAfterHoldExpiry);
+    assert.strictEqual(stockAfterHoldExpiry.reservedStock, 0);
+    assert.strictEqual(stockAfterHoldExpiry.availableStock, initialAvailable);
+  });
+
+  it('TC-06B: Doble TTL protege cupo ante terceros a los 300s, permite regenerar al mismo comprador (hash canónico) y libera al vencer 1200s', async () => {
+    // Reducir aforo temporalmente a 3 cupos exactos para probar saturación completa
+    container.redis.initEventStock('evt-standup-chacao', 3, 0);
+
+    const buyerAHumanTelemetry = {
+      dwell_time: 26000,
+      scroll_depth: 80,
+      checkout_fill_time_ms: 9000,
+      keystroke_dynamics: { avg_flight_time_ms: 115, cursor_linearity_index: 0.25 },
+      copy_paste_flag: false,
+      tab_switch_count: 0,
+      device_fingerprint: 'dfp_tc06b_a',
+    };
+
+    // 1. Comprador A toma los últimos 3 boletos
+    const orderA1 = await request(app)
+      .post('/api/v1/orders/authorize')
+      .set('X-VelozTix-API-Key', testConfig.apiKey)
+      .set('Idempotency-Key', 'idemp_tc06b_a1')
+      .send({
+        event_id: 'evt-standup-chacao',
+        items: [{ ticket_tier_id: 'general', quantity: 3, unit_price_bs: 270.0 }],
+        buyer_pii: {
+          national_id: 'V-28.445.892',
+          phone_number: '04141112233',
+          email: 'CompradorA@ucab.edu.ve',
+        },
+        telemetry: buyerAHumanTelemetry,
+      });
+    assert.strictEqual(orderA1.status, 201);
+    assert.strictEqual(container.redis.getStock('evt-standup-chacao')?.availableStock, 0);
+
+    // 2. Vence Nivel 1 (301s): orden A1 -> REVERSED, soft-lock 20 min activo
+    clock.advanceSeconds(301);
+    container.redis.sweepExpiredReservations();
+    assert.strictEqual(container.orderRepo.findById(orderA1.body.order_id)?.status, 'REVERSED');
+
+    // 3. Otro comprador B intenta comprar 1 boleto -> HTTP 409 STOCK_EXHAUSTED
+    const orderBBlocked = await request(app)
+      .post('/api/v1/orders/authorize')
+      .set('X-VelozTix-API-Key', testConfig.apiKey)
+      .set('Idempotency-Key', 'idemp_tc06b_b1')
+      .send({
+        event_id: 'evt-standup-chacao',
+        items: [{ ticket_tier_id: 'general', quantity: 1, unit_price_bs: 270.0 }],
+        buyer_pii: {
+          national_id: 'V-29999888',
+          phone_number: '+584249998877',
+          email: 'compradorb@ucab.edu.ve',
+        },
+        telemetry: { ...buyerAHumanTelemetry, device_fingerprint: 'dfp_tc06b_b' },
+      });
+    assert.strictEqual(orderBBlocked.status, 409);
+
+    // 4. Comprador A reintenta dentro de los 20 min (con variación de espacios/mayúsculas/formato)
+    //    Reutiliza sus 3 entradas y obtiene nuevo QR de 300s (sin extender el hold original de 1200s)
+    const orderA2 = await request(app)
+      .post('/api/v1/orders/authorize')
+      .set('X-VelozTix-API-Key', testConfig.apiKey)
+      .set('Idempotency-Key', 'idemp_tc06b_a2')
+      .send({
+        event_id: 'evt-standup-chacao',
+        items: [{ ticket_tier_id: 'general', quantity: 3, unit_price_bs: 270.0 }],
+        buyer_pii: {
+          national_id: ' v28445892 ',
+          phone_number: '+58 414-111-2233',
+          email: ' compradorA@ucab.edu.ve ',
+        },
+        telemetry: buyerAHumanTelemetry,
+      });
+    assert.strictEqual(orderA2.status, 201);
+    assert.strictEqual(orderA2.body.customer_hash, orderA1.body.customer_hash);
+    assert.strictEqual(orderA2.body.qr_dynamic_payload.ttl_seconds, 300);
+    assert.ok(orderA2.body.inventory_hold_ttl_seconds <= 900);
+
+    // 5. Ajuste a menor cantidad (1 < 3): libera 2 entradas al pool público inmediatamente
+    const orderA3Reduce = await request(app)
+      .post('/api/v1/orders/authorize')
+      .set('X-VelozTix-API-Key', testConfig.apiKey)
+      .set('Idempotency-Key', 'idemp_tc06b_a3')
+      .send({
+        event_id: 'evt-standup-chacao',
+        items: [{ ticket_tier_id: 'general', quantity: 1, unit_price_bs: 270.0 }],
+        buyer_pii: {
+          national_id: 'V-28445892',
+          phone_number: '04141112233',
+          email: 'compradora@ucab.edu.ve',
+        },
+        telemetry: buyerAHumanTelemetry,
+      });
+    assert.strictEqual(orderA3Reduce.status, 201);
+    assert.strictEqual(container.redis.getStock('evt-standup-chacao')?.availableStock, 2);
+
+    // 6. Solicitud mayor (4 > hold 1, requiere +3 pero solo hay 2): rechaza 409 sin destruir hold previo de 1
+    const orderA4Over = await request(app)
+      .post('/api/v1/orders/authorize')
+      .set('X-VelozTix-API-Key', testConfig.apiKey)
+      .set('Idempotency-Key', 'idemp_tc06b_a4')
+      .send({
+        event_id: 'evt-standup-chacao',
+        items: [{ ticket_tier_id: 'general', quantity: 4, unit_price_bs: 270.0 }],
+        buyer_pii: {
+          national_id: 'V-28445892',
+          phone_number: '04141112233',
+          email: 'compradora@ucab.edu.ve',
+        },
+        telemetry: buyerAHumanTelemetry,
+      });
+    assert.strictEqual(orderA4Over.status, 409);
+    assert.strictEqual(container.redis.getStock('evt-standup-chacao')?.reservedStock, 1);
+
+    // 7. Vence el soft-lock de 1200s (avanzar +900s): el cupo regresa al pool y Comprador B puede comprar las 3
+    clock.advanceSeconds(900);
+    assert.strictEqual(container.redis.getStock('evt-standup-chacao')?.availableStock, 3);
+
+    const orderBSuccess = await request(app)
+      .post('/api/v1/orders/authorize')
+      .set('X-VelozTix-API-Key', testConfig.apiKey)
+      .set('Idempotency-Key', 'idemp_tc06b_b2')
+      .send({
+        event_id: 'evt-standup-chacao',
+        items: [{ ticket_tier_id: 'general', quantity: 3, unit_price_bs: 270.0 }],
+        buyer_pii: {
+          national_id: 'V-29999888',
+          phone_number: '+584249998877',
+          email: 'compradorb@ucab.edu.ve',
+        },
+        telemetry: { ...buyerAHumanTelemetry, device_fingerprint: 'dfp_tc06b_b' },
+      });
+    assert.strictEqual(orderBSuccess.status, 201);
   });
 
   // ==========================================================================

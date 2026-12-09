@@ -15,6 +15,7 @@ import {
 import {
   BCV_RATE_BS,
   BcvExchangeRateInfo,
+  INVENTORY_HOLD_TTL_SECONDS,
   ORDER_TTL_SECONDS,
   TicketOrder,
 } from '../types/veloztix';
@@ -202,21 +203,19 @@ export const PaymentQRView: React.FC<PaymentQRViewProps> = ({
               </div>
 
               <div>
-                <p className="text-xs font-semibold uppercase tracking-wider text-rose-300">
-                  Orden #{order.id} · Estado: REVERSED
+                <p className="text-xs font-semibold uppercase tracking-wider text-amber-300">
+                  Orden #{order.id} · Estado: REVERSED (Soft-Lock activo)
                 </p>
                 <h1 className="mt-1.5 text-2xl font-extrabold text-white">
-                  Tu reserva expiró y el cupo fue liberado
+                  Tu orden de pago expiró, pero tu cupo sigue apartado
                 </h1>
                 <p className="mx-auto mt-2 max-w-md text-sm leading-relaxed text-zinc-400">
-                  Superaste el límite de 5 minutos (05:00) para completar el Pago
-                  Móvil vía InstaPago. No se realizó ningún cobro y tus{' '}
+                  Tu orden de pago (05:00) expiró, pero tus{' '}
                   <strong className="text-zinc-200">
                     {order.quantity}{' '}
-                    {order.quantity === 1 ? 'entrada fue' : 'entradas fueron'}
+                    {order.quantity === 1 ? 'entrada sigue apartada' : 'entradas siguen apartadas'}
                   </strong>{' '}
-                  restituidas al inventario de{' '}
-                  <strong className="text-white">{order.eventTitle}</strong>.
+                  para ti hasta por 20 minutos. Genera una nueva orden ahora para completar tu pago.
                 </p>
               </div>
 
@@ -228,10 +227,29 @@ export const PaymentQRView: React.FC<PaymentQRViewProps> = ({
                   </span>
                 </div>
                 <div className="mt-1.5 flex items-center justify-between">
-                  <span className="text-zinc-400">Cantidad seleccionada:</span>
+                  <span className="text-zinc-400">Cantidad apartada (Soft-Lock 20 min):</span>
                   <span className="font-semibold text-emerald-400">
                     {order.quantity}{' '}
                     {order.quantity === 1 ? 'entrada' : 'entradas'}
+                  </span>
+                </div>
+                <div className="mt-1.5 flex items-center justify-between">
+                  <span className="text-zinc-400">Ventana de retención de cupo:</span>
+                  <span className="font-mono font-semibold text-amber-300">
+                    {order.pagoMovil.inventoryHoldExpiresAtIso
+                      ? `Hasta ${new Date(
+                          order.pagoMovil.inventoryHoldExpiresAtIso
+                        ).toLocaleTimeString('es-VE', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })} (~${Math.max(
+                          1,
+                          Math.ceil(
+                            (order.pagoMovil.inventoryHoldTtlSeconds ??
+                              INVENTORY_HOLD_TTL_SECONDS) / 60
+                          )
+                        )} min)`
+                      : 'Hasta 20 minutos totales'}
                   </span>
                 </div>
               </div>

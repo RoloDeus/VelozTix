@@ -99,7 +99,9 @@ El backend adopta un diseño limpio, modular e impulsado por inyección de depen
 
 ### Simulador de Redis en Memoria (`InMemoryRedisService`)
 * **Bloqueo Atómico de Inventario:** Reserva atómica de cupos por evento (`reserveStock`) evitando sobreventas concurrentes (*race conditions*).
-* **TTL Estandarizado de 300 Segundos (`05:00` min):** Expiración automática de órdenes no pagadas a los 5 minutos (`RESERVATION_TTL_SECONDS = 300`) con liberación inmediata de cupo (`REVERSED`) hacia el aforo disponible.
+* **Esquema de Doble TTL (Two-Tier Reservation Hold):**
+  * **Nivel 1 — Payment TTL (`PAYMENT_TTL_SECONDS = 300` / 5 min):** tiempo límite para completar el Pago Móvil y vigencia del QR dinámico; al vencer, la orden pasa a `REVERSED` (`MTI 0400`) en SQLite/ledger.
+  * **Nivel 2 — Soft-Lock de Inventario (`INVENTORY_HOLD_TTL_SECONDS = 1200` / 20 min):** retención por `(event_id, customer_hash)` (máximo **1 soft-lock activo por comprador y evento** como mitigación anti-acaparamiento/DoS) para permitir regenerar la orden ante caídas de red o túnel sin perder entradas frente a terceros. Al vencer los 20 min sin pago, el cupo retorna automáticamente al pool público.
 * **Caché de Idempotencia (24 Horas):** Almacena el hash SHA-256 del cuerpo y la respuesta HTTP para devolver el resultado original en < 15 ms ante reintentos de red.
 
 ### Adaptador REST/JSON InstaWeb de InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]`)

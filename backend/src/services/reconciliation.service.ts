@@ -150,13 +150,15 @@ export class ReconciliationService {
           order.status === 'REVERSED') &&
         hasExternalSettledPayment
       ) {
-        // DIRECTIVA OPERATIVA 2: Validar stock antes de emitir
+        // DIRECTIVA OPERATIVA 2: Validar stock (incluyendo soft-lock del propio comprador si sigue vigente)
         const event = this.eventRepo.findById(order.event_id);
-        const stock = this.redis.getStock(order.event_id);
-        const availableStock = stock ? stock.availableStock : 0;
+        const availableForCustomer = this.redis.getAvailableStockForCustomer(
+          order.event_id,
+          order.customer_hash
+        );
         const isEventSoldOut = event?.status === 'SOLD_OUT';
 
-        if (isEventSoldOut || availableStock < order.quantity) {
+        if (isEventSoldOut || availableForCustomer < order.quantity) {
           // Evento agotado: marcar para reembolso (REFUND_PENDING) sin sobre-vender
           this.orderRepo.updateStatus(
             order.order_id,
@@ -180,7 +182,7 @@ export class ReconciliationService {
               case: 'CASE_B_OVERSELL_PREVENTED_REFUND_PENDING',
               order_id: order.order_id,
               requested_qty: order.quantity,
-              available_stock: availableStock,
+              available_stock: availableForCustomer,
               event_status: event?.status,
             }),
             created_at_utc: nowIso,
@@ -191,8 +193,14 @@ export class ReconciliationService {
         }
 
         // Hay cupo disponible: emitir boleto y pasar a RECONCILED
-        // Ajustar stock en memoria
-        this.redis.reserveStock(order.event_id, order.order_id, order.quantity, RESERVATION_TTL_SECONDS);
+        // Ajustar stock en memoria reutilizando soft-lock del comprador si existe
+        this.redis.reserveStock(
+          order.event_id,
+          order.order_id,
+          order.quantity,
+          RESERVATION_TTL_SECONDS,
+          order.customer_hash
+        );
         this.redis.confirmReservation(order.order_id);
 
         this.orderRepo.updateStatus(

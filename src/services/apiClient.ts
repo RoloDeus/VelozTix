@@ -8,6 +8,7 @@ import {
   CreateNewEventInput,
   EventItem,
   FLAT_FEE_PER_TICKET_USD,
+  INVENTORY_HOLD_TTL_SECONDS,
   OrderCommercialStatus,
   ORDER_TTL_SECONDS,
   PosterTheme,
@@ -619,6 +620,15 @@ export async function createTicketReservation(
       throw new Error(BOT_BLOCKED_UI_MESSAGE);
     }
 
+    if (response.status === 409) {
+      isBackendLive = true;
+      const conflictData = await response.json().catch(() => null);
+      throw new Error(
+        conflictData?.message ||
+          'No hay stock disponible suficiente para completar la orden.'
+      );
+    }
+
     if (response.status === 201) {
       const authData = await response.json();
       isBackendLive = true;
@@ -676,6 +686,9 @@ export async function createTicketReservation(
           qrPayload: dynamicQrString,
           expiresAtIso: authData.expires_at,
           ttlSeconds: authData.qr_dynamic_payload?.ttl_seconds || ORDER_TTL_SECONDS,
+          inventoryHoldExpiresAtIso: authData.inventory_hold_expires_at ?? null,
+          inventoryHoldTtlSeconds:
+            authData.inventory_hold_ttl_seconds ?? INVENTORY_HOLD_TTL_SECONDS,
         },
         gatePassQr: '',
         reconciled: false,
@@ -689,7 +702,11 @@ export async function createTicketReservation(
       return connectedOrder;
     }
   } catch (err: any) {
-    if (err.message && err.message.includes('actividad inusual')) {
+    if (
+      err?.message &&
+      (err.message.includes('actividad inusual') ||
+        err.message.includes('stock disponible'))
+    ) {
       throw err;
     }
     isBackendLive = false;
@@ -755,6 +772,10 @@ export async function createTicketReservation(
       qrPayload: `PAGO_MOVIL|BANCO:0105|RIF:J504829103|TEL:04142889010|MONTO_BS:${pricing.totalBs.toFixed(2)}|MONTO_USD:${pricing.totalUsd.toFixed(2)}|REF:${clientOrderId}`,
       expiresAtIso,
       ttlSeconds,
+      inventoryHoldExpiresAtIso: new Date(
+        Date.now() + INVENTORY_HOLD_TTL_SECONDS * 1000
+      ).toISOString(),
+      inventoryHoldTtlSeconds: INVENTORY_HOLD_TTL_SECONDS,
     },
     gatePassQr: '',
     reconciled: false,

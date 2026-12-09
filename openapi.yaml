@@ -502,8 +502,18 @@ components:
         expires_at:
           type: string
           format: date-time
-          description: Marca de tiempo (UTC) en la que vence el TTL del QR dinámico y se libera la reserva en memoria.
+          description: Marca de tiempo (UTC) en la que vence el TTL Nivel 1 (300s / 05:00 min) de la intención de pago y QR dinámico.
           example: "2026-11-08T23:15:00Z"
+        inventory_hold_expires_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Marca de tiempo (UTC) del TTL Nivel 2 (1200s / 20:00 min, soft-lock por customer_hash) durante el cual las entradas permanecen apartadas para el mismo comprador.
+          example: "2026-11-08T23:30:00Z"
+        inventory_hold_ttl_seconds:
+          type: integer
+          description: Segundos restantes del soft-lock de 20 minutos para el comprador.
+          example: 1200
 
     Iso8583AuthorizationTrace:
       type: object
@@ -667,6 +677,16 @@ components:
           type: string
           format: date-time
           example: "2026-11-08T23:12:14Z"
+        inventory_hold_expires_at:
+          type: string
+          format: date-time
+          nullable: true
+          description: Marca de tiempo (UTC) de expiración del soft-lock de inventario de 20 minutos para este comprador (null si ya expiró o fue liquidado).
+          example: "2026-11-08T23:30:00Z"
+        inventory_hold_ttl_seconds:
+          type: integer
+          description: Segundos restantes de retención de cupo (Nivel 2, 1200s máx) tras vencimiento de la orden de pago.
+          example: 899
 
     PagoMovilWebhookPayload:
       type: object

@@ -4,7 +4,7 @@
 **Integrantes:** Rolando Rodrigo Varela · Jesús Acosta · Leonel Rojas  
 **Marco Regulatorio:** SUDEBAN Res. 641.10 / Res. 001-21 · PCI-DSS v4.0 (Alcance Delegador, cero captura de PAN)  
 **Pasarela Simulada:** `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]`  
-**TTL de Reserva de Inventario:** `300 segundos` (5 minutos unificado en backend, caché Redis in-memory y frontend)
+**Esquema de Doble TTL de Inventario:** Nivel 1 Pago/QR `300 segundos` (5 min) + Nivel 2 Soft-Lock por comprador `(event_id, customer_hash)` `1200 segundos` (20 min, límite estricto de 1 soft-lock activo por comprador/evento como mitigación anti-DoS y anti-acaparamiento)
 
 ---
 

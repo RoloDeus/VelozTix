@@ -53,6 +53,7 @@ export class OrderService {
       this.orderRepo.updateStatus(orderId, 'REVERSED', null, nowIso);
 
       const auditTraceId = `aud_rev_${crypto.randomBytes(4).toString('hex')}`;
+      const hold = this.redis.getInventoryHold(order.event_id, order.customer_hash);
       this.auditRepo.insert({
         audit_trace_id: auditTraceId,
         order_id: orderId,
@@ -62,8 +63,12 @@ export class OrderService {
         mti_code: '0400',
         de11_stan: order.de11_stan,
         de37_rrn: order.de37_rrn,
-        de39_response_code: '54', // Expired card / expired hold
-        metadata_snapshot: JSON.stringify({ reason: 'TTL_EXPIRED_300S' }),
+        de39_response_code: '54', // Expired card / expired payment hold
+        metadata_snapshot: JSON.stringify({
+          reason: 'TTL_EXPIRED_300S',
+          soft_lock_active: Boolean(hold),
+          inventory_hold_expires_at: hold ? new Date(hold.expiresAtMs).toISOString() : null,
+        }),
         created_at_utc: nowIso,
       });
     }
@@ -242,13 +247,14 @@ export class OrderService {
       };
     }
 
-    // 5. Atomic Stock Reservation (TTL estandarizado: 300s / 05:00 min)
+    // 5. Atomic Stock Reservation (Doble TTL: Pago 300s + Soft-Lock 1200s por customer_hash)
     const orderId = `ord_vz_${Math.floor(10000000 + Math.random() * 89999999)}`;
     const reserved = this.redis.reserveStock(
       event.event_id,
       orderId,
       totalQty,
-      RESERVATION_TTL_SECONDS
+      RESERVATION_TTL_SECONDS,
+      customerHash
     );
     if (!reserved) {
       return {
@@ -343,6 +349,11 @@ export class OrderService {
       created_at_utc: nowIso,
     });
 
+    const activeHold = this.redis.getInventoryHold(event.event_id, customerHash);
+    const holdRemainingSec = activeHold
+      ? Math.max(0, Math.floor((activeHold.expiresAtMs - this.clock.nowMs()) / 1000))
+      : 0;
+
     return {
       success: true,
       response: {
@@ -354,6 +365,10 @@ export class OrderService {
         iso8583_trace: isoTrace,
         qr_dynamic_payload: qrDynamicPayload,
         expires_at: expiresAtIso,
+        inventory_hold_expires_at: activeHold
+          ? new Date(activeHold.expiresAtMs).toISOString()
+          : null,
+        inventory_hold_ttl_seconds: holdRemainingSec,
       },
     };
   }
@@ -378,6 +393,14 @@ export class OrderService {
       }
     }
 
+    const activeHold = this.redis.getInventoryHold(
+      order.event_id,
+      order.customer_hash
+    );
+    const holdRemainingSec = activeHold
+      ? Math.max(0, Math.floor((activeHold.expiresAtMs - this.clock.nowMs()) / 1000))
+      : 0;
+
     return {
       order_id: order.order_id,
       status: order.status,
@@ -385,6 +408,10 @@ export class OrderService {
       payment_reference: order.payment_reference,
       ticket_qr: ticketQr,
       updated_at: order.updated_at,
+      inventory_hold_expires_at: activeHold
+        ? new Date(activeHold.expiresAtMs).toISOString()
+        : null,
+      inventory_hold_ttl_seconds: holdRemainingSec,
     };
   }
 }
