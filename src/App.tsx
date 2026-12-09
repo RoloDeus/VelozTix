@@ -358,7 +358,6 @@ export function App() {
         onGoHome={handleGoHome}
       />
 
-      <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-6">
       <main className="mx-auto w-full max-w-6xl flex-1 px-4 pt-6 pb-14 sm:px-6 sm:pt-10 sm:pb-16">
         {activeRole === 'buyer' ? (
           <>
@@ -441,7 +440,6 @@ export function App() {
         )}
       </main>
 
-      <footer className="border-t border-zinc-900 bg-zinc-950/80 py-6">
       <footer className="border-t border-white/[0.08] bg-zinc-950/80 py-6">
         <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-3 px-4 text-xs text-zinc-500 sm:px-6">
           <span>
