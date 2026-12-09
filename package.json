@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:admin": "vite --config vite.admin.config.ts",
     "dev:backend": "npm --prefix backend run dev",
     "dev:ai": "python -m uvicorn service:app --app-dir ml --host 127.0.0.1 --port 8001",
     "dev:all": "node scripts/dev-all.js",

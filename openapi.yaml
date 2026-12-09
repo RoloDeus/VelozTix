@@ -25,6 +25,8 @@ tags:
     description: Orquestación del ciclo de vida de la orden de entrada (Autorización, QR Dinámico con TTL 300s / 05:00 min y Consulta de Estatus).
   - name: Webhooks
     description: Recepción asíncrona de confirmaciones REST/JSON de cobro Pago Móvil desde el adaptador simulado InstaWeb de InstaPago ([SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB] - Captura).
+  - name: Admin
+    description: Plano de gestión aislado Back-Office (:5174), auditoría inmutable SUDEBAN, gobernanza IA/HITL y reportes RegTech (Zero PII, protegido por X-Admin-Token fail-closed).
 
 paths:
   /api/v1/orders/authorize:
@@ -155,6 +157,130 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /api/v1/admin/overview:
+    get:
+      tags:
+        - Admin
+      summary: Resumen global de plataforma (eventos, órdenes, bots y comisiones)
+      operationId: getAdminOverview
+      security:
+        - AdminTokenAuth: []
+      responses:
+        '200':
+          description: Resumen operativo y financiero de la plataforma (0% PII).
+        '401':
+          description: Cabecera X-Admin-Token ausente o inválida.
+
+  /api/v1/admin/audit-ledger:
+    get:
+      tags:
+        - Admin
+      summary: Visor inmutable paginado de AUDIT_LEDGER (SUDEBAN Res. 641.10 / 001-21)
+      operationId: getAdminAuditLedger
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            default: 25
+        - name: event_type
+          in: query
+          schema:
+            type: string
+            enum: [REJECT_BOT, AUTHORIZED, CAPTURED, REVERSED, RECONCILED, ANOMALY]
+      responses:
+        '200':
+          description: Página de trazas inmutables del ledger de auditoría.
+        '401':
+          description: Cabecera X-Admin-Token ausente o inválida.
+
+  /api/v1/admin/ai-governance:
+    get:
+      tags:
+        - Admin
+      summary: Salud de FastAPI (:8001/health), Circuit Breaker, latencia p50/p95 y distribución de perfiles
+      operationId: getAdminAiGovernance
+      security:
+        - AdminTokenAuth: []
+      responses:
+        '200':
+          description: Métricas operativas y de gobernanza del Motor de IA.
+        '401':
+          description: Cabecera X-Admin-Token ausente o inválida.
+
+  /api/v1/admin/hitl/rejections:
+    get:
+      tags:
+        - Admin
+      summary: Lista de sesiones REJECT_BOT con explicabilidad conductual sin PII
+      operationId: getAdminHitlRejections
+      security:
+        - AdminTokenAuth: []
+      responses:
+        '200':
+          description: Listado de rechazos con factores explicables y estado de dictamen HITL.
+        '401':
+          description: Cabecera X-Admin-Token ausente o inválida.
+
+  /api/v1/admin/hitl/review:
+    post:
+      tags:
+        - Admin
+      summary: Registrar dictamen humano HITL (CONFIRMED_BOT | FALSE_POSITIVE_OVERRIDE) en AUDIT_LEDGER
+      operationId: postAdminHitlReview
+      security:
+        - AdminTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [session_id, decision]
+              properties:
+                session_id:
+                  type: string
+                decision:
+                  type: string
+                  enum: [CONFIRMED_BOT, FALSE_POSITIVE_OVERRIDE]
+                reviewer_id:
+                  type: string
+                notes:
+                  type: string
+      responses:
+        '201':
+          description: Dictamen HITL persistido como traza inmutable en AUDIT_LEDGER.
+        '401':
+          description: Cabecera X-Admin-Token ausente o inválida.
+
+  /api/v1/admin/regtech/report:
+    get:
+      tags:
+        - Admin
+      summary: Generar reporte regulatorio consolidado (json | csv) con alertas tempranas y SHA-256
+      operationId: getAdminRegTechReport
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - name: format
+          in: query
+          schema:
+            type: string
+            enum: [json, csv]
+            default: json
+      responses:
+        '200':
+          description: Reporte RegTech con sello X-Report-SHA256 y sanitización CSV anti-Formula Injection.
+        '401':
+          description: Cabecera X-Admin-Token ausente o inválida.
+
 components:
   securitySchemes:
     BearerAuth:
@@ -172,6 +298,11 @@ components:
       in: header
       name: X-Signature
       description: Firma criptográfica `HMAC-SHA256(raw_body, webhook_secret)` enviada por el adaptador simulado InstaWeb de InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]`) para garantizar integridad y autenticidad del origen.
+    AdminTokenAuth:
+      type: apiKey
+      in: header
+      name: X-Admin-Token
+      description: Token de operador interno (fail-closed) para acceder a los endpoints de administración `/api/v1/admin/*` desde la Consola Admin aislada (:5174).
 
   parameters:
     IdempotencyKeyHeader:

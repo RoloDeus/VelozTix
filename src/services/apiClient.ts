@@ -532,10 +532,11 @@ export async function createTicketReservation(
     throw new Error('No quedan suficientes cupos disponibles para esta cantidad.');
   }
 
+  const activeRateBs = currentBcvRateInfo.rate_bs || BCV_RATE_BS;
   const pricing = calculateVelozTixPricing(
     event.priceUsd,
     quantity,
-    currentBcvRateInfo.rate_bs
+    activeRateBs
   );
   const maskedCedulaValue = maskCedula(buyer.docPrefix, buyer.cedulaDigits);
   const maskedPhoneValue = maskPhone(buyer.phonePrefix, buyer.phoneDigits);
@@ -545,13 +546,13 @@ export async function createTicketReservation(
   const phoneNumber = `+58${buyer.phonePrefix.replace(/^0/, '')}${buyer.phoneDigits}`;
   const clientOrderId = `VT-${Math.floor(85000 + Math.random() * 14999)}`;
 
-  const authorizePayload = {
+  const buildAuthorizePayload = (rateBs: number) => ({
     event_id: event.id,
     items: [
       {
         ticket_tier_id: 'general',
         quantity,
-        unit_price_bs: event.priceBs,
+        unit_price_bs: Math.round(event.priceUsd * rateBs * 100) / 100,
       },
     ],
     buyer_pii: {
@@ -578,12 +579,13 @@ export async function createTicketReservation(
       tab_switch_count: telemetry.tab_switch_count,
       device_fingerprint: telemetry.device_fingerprint || 'dfp_web_client',
     },
-  };
+  });
 
   // Intento de conexión al Backend Merchant real (POST /api/v1/orders/authorize)
   try {
-    const secureHeaders = await buildSecureRequestHeaders(authorizePayload);
-    const response = await fetch(`${BACKEND_BASE_URL}/orders/authorize`, {
+    let authorizePayload = buildAuthorizePayload(activeRateBs);
+    let secureHeaders = await buildSecureRequestHeaders(authorizePayload);
+    let response = await fetch(`${BACKEND_BASE_URL}/orders/authorize`, {
       method: 'POST',
       headers: {
         ...secureHeaders,
@@ -591,6 +593,23 @@ export async function createTicketReservation(
       },
       body: JSON.stringify(authorizePayload),
     });
+
+    if (response.status === 400) {
+      const errBody = await response.clone().json().catch(() => null);
+      if (errBody?.error_code === 'PRICE_TAMPERING_DETECTED') {
+        const refreshedBcv = await fetchLiveBcvRate();
+        authorizePayload = buildAuthorizePayload(refreshedBcv.rate_bs);
+        secureHeaders = await buildSecureRequestHeaders(authorizePayload);
+        response = await fetch(`${BACKEND_BASE_URL}/orders/authorize`, {
+          method: 'POST',
+          headers: {
+            ...secureHeaders,
+            'X-VelozTix-API-Key': API_KEY,
+          },
+          body: JSON.stringify(authorizePayload),
+        });
+      }
+    }
 
     if (response.status === 403) {
       isBackendLive = true;

@@ -5,6 +5,7 @@ import { createOrdersRouter } from './routes/orders.routes.js';
 import { createWebhooksRouter } from './routes/webhooks.routes.js';
 import { createMerchantRouter } from './routes/merchant.routes.js';
 import { createSandboxRouter } from './routes/sandbox.routes.js';
+import { createAdminRouter } from './routes/admin.routes.js';
 import { errorHandler } from './middlewares/error.middleware.js';
 import { securityHeadersMiddleware } from './middlewares/security-headers.middleware.js';
 import { createIpRateLimiter } from './middlewares/rate-limit.middleware.js';
@@ -23,6 +24,8 @@ declare global {
 const DEFAULT_ALLOWED_ORIGINS = [
   'http://localhost:5173',
   'http://127.0.0.1:5173',
+  'http://localhost:5174',
+  'http://127.0.0.1:5174',
   'http://localhost:4173',
   'http://127.0.0.1:4173',
   'http://localhost:8000',
@@ -73,6 +76,10 @@ export function createApp(
         'Content-Type',
         'Authorization',
         'X-VelozTix-API-Key',
+        'X-Admin-Token',
+        'Cache-Control',
+        'Pragma',
+        'Expires',
         'Idempotency-Key',
         'X-Idempotency-Key',
         'X-Signature',
@@ -81,6 +88,7 @@ export function createApp(
         'X-Client-Signature',
         'X-Correlation-ID',
       ],
+      exposedHeaders: ['X-Report-SHA256'],
     })
   );
 
@@ -202,6 +210,22 @@ export function createApp(
     container.cryptoService
   );
   app.use('/api/v1/sandbox', sandboxRouter);
+
+  // Admin & RegTech Governance Router (aislado bajo X-Admin-Token fail-closed)
+  const adminRouter = createAdminRouter({
+    adminToken: container.config.adminInternalToken || '',
+    clock: container.clock,
+    auditRepo: container.auditRepo,
+    eventRepo: container.eventRepo,
+    orderRepo: container.orderRepo,
+    telemetryRepo: container.telemetryRepo,
+    ticketRepo: container.ticketRepo,
+    bcvRateService: container.bcvRateService,
+    aiEngine: container.aiEngine,
+    aiServiceUrl: container.config.aiServiceUrl || 'http://127.0.0.1:8001',
+    nodeEnv: container.config.nodeEnv,
+  });
+  app.use('/api/v1/admin', adminRouter);
 
   // 5. Clean JSON 404 handler (avoids Express default HTML responses during DAST)
   app.use((req: Request, res: Response) => {

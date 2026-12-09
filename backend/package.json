@@ -9,7 +9,7 @@
     "start": "node dist/server.js",
     "dev": "tsx watch src/server.ts",
     "seed": "tsx src/db/seed.ts",
-    "test": "tsx --test tests/backend.spec.ts tests/certification.test.ts tests/e2e_mvp.test.ts",
+    "test": "tsx --test tests/backend.spec.ts tests/certification.test.ts tests/e2e_mvp.test.ts tests/admin.test.ts",
     "test:e2e": "tsx --test tests/e2e_mvp.test.ts",
     "demo:traffic": "tsx scripts/seed_demo_traffic.ts",
     "test:cert": "tsx --test tests/certification.test.ts",

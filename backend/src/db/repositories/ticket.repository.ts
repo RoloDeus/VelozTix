@@ -20,6 +20,11 @@ export class TicketRepository {
     return mapRow<TicketRecord>(stmt.get(tokenHash));
   }
 
+  findAll(): TicketRecord[] {
+    const stmt = this.db.prepare('SELECT * FROM TICKETS ORDER BY issued_at DESC');
+    return mapRows<TicketRecord>(stmt.all());
+  }
+
   insert(ticket: TicketRecord): void {
     const stmt = this.db.prepare(`
       INSERT INTO TICKETS (
