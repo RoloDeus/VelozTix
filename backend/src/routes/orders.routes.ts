@@ -60,6 +60,7 @@ export function createOrdersRouter(
             res.status(400).json({
               error_code: nameCheck.errorCode,
               message: nameCheck.message,
+              correlation_id: req.correlationId,
             });
             return;
           }
@@ -106,6 +107,7 @@ export function createOrdersRouter(
         res.status(result.status).json({
           error_code: result.errorCode,
           message: result.message,
+          correlation_id: req.correlationId,
         });
       } catch (err) {
         next(err);

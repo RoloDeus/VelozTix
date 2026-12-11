@@ -938,6 +938,10 @@ describe('VelozTix - Matriz de Certificación Técnica (TC-01 a TC-10)', () => {
         'INVALID_FULL_NAME',
         `error_code esperado INVALID_FULL_NAME para caso: ${testCase.label}`
       );
+      assert.ok(
+        res.body.correlation_id,
+        `correlation_id esperado en rechazo 400 para caso: ${testCase.label}`
+      );
 
       // Verificar cero impacto en inventario, ORDERS y BUYERS_PII_VAULT
       const stockAfterBad = container.redis.getStock('evt-cyberfest-26');
