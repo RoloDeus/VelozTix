@@ -6,11 +6,17 @@ import {
   Compass,
   Download,
   Lock,
+  Mail,
   MapPin,
+  RefreshCw,
   Ticket,
 } from 'lucide-react';
 import { TicketOrder } from '../types/veloztix';
 import { downloadDigitalTicketPng } from '../utils/ticketDownload';
+import {
+  resendTicketOrderEmail,
+  TicketEmailDispatchResult,
+} from '../services/apiClient';
 
 interface TicketSuccessViewProps {
   order: TicketOrder;
@@ -23,6 +29,12 @@ export const TicketSuccessView: React.FC<TicketSuccessViewProps> = ({
 }) => {
   const qrContainerRef = useRef<HTMLDivElement | null>(null);
   const [isDownloading, setIsDownloading] = useState<boolean>(false);
+  const [isResending, setIsResending] = useState<boolean>(false);
+  const [resendResult, setResendResult] =
+    useState<TicketEmailDispatchResult | null>(null);
+  const [resendError, setResendError] = useState<string | null>(null);
+
+  const displayMaskedEmail = resendResult?.masked_email || order.maskedEmail;
 
   const handleDownloadTicket = async () => {
     setIsDownloading(true);
@@ -31,6 +43,23 @@ export const TicketSuccessView: React.FC<TicketSuccessViewProps> = ({
       await downloadDigitalTicketPng(order, svgEl);
     } finally {
       setIsDownloading(false);
+    }
+  };
+
+  const handleResendEmail = async () => {
+    setIsResending(true);
+    setResendError(null);
+    try {
+      const result = await resendTicketOrderEmail(order.id);
+      setResendResult(result);
+    } catch (err) {
+      setResendError(
+        err instanceof Error
+          ? err.message
+          : 'No pudimos reenviar la entrada por correo en este momento.'
+      );
+    } finally {
+      setIsResending(false);
     }
   };
 
@@ -48,9 +77,43 @@ export const TicketSuccessView: React.FC<TicketSuccessViewProps> = ({
           </span>
         </h1>
         <p className="mt-2 text-sm text-zinc-400">
-          También enviamos una copia de respaldo a{' '}
-          <span className="font-medium text-zinc-200">{order.maskedEmail}</span>
+          Confirmamos el envío de tu pase digital a{' '}
+          <span className="font-medium text-zinc-200">{displayMaskedEmail}</span>
         </p>
+
+        {/* Estado de confirmación de despacho por correo */}
+        <div
+          role="status"
+          aria-live="polite"
+          className="mt-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 px-4 py-3 text-left text-xs text-emerald-200"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="inline-flex items-center gap-2 font-semibold text-emerald-300">
+              <Mail className="h-4 w-4 shrink-0" />
+              {resendResult
+                ? `Entrada reenviada exitosamente a ${displayMaskedEmail}`
+                : `Copia digital enviada automáticamente a ${displayMaskedEmail}`}
+            </span>
+            <span className="rounded-full border border-emerald-500/30 bg-zinc-950/60 px-2.5 py-0.5 font-mono text-[11px] text-emerald-300">
+              {resendResult ? resendResult.dispatch_mode : 'DESPACHO CONFIRMADO'}
+            </span>
+          </div>
+          {resendResult && (
+            <p className="mt-1.5 font-mono text-[11px] text-emerald-300/90">
+              Enviado UTC: {resendResult.dispatched_at_utc} · Boleto:{' '}
+              {resendResult.ticket_id}
+            </p>
+          )}
+        </div>
+
+        {resendError && (
+          <div
+            role="alert"
+            className="mt-3 rounded-2xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-left text-xs font-medium text-rose-200"
+          >
+            {resendError}
+          </div>
+        )}
       </div>
 
       {/* Boleto Digital Moderno con Bordes Troquelados */}
@@ -151,6 +214,22 @@ export const TicketSuccessView: React.FC<TicketSuccessViewProps> = ({
           <Download className="h-4 w-4" />
           <span>
             {isDownloading ? 'Generando imagen...' : 'Descargar Entrada'}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          disabled={isResending}
+          onClick={handleResendEmail}
+          className="flex flex-1 items-center justify-center gap-2 rounded-2xl border border-emerald-500/40 bg-emerald-500/15 px-6 py-4 text-sm font-bold text-emerald-200 transition hover:border-emerald-400/60 hover:bg-emerald-500/25 disabled:opacity-60"
+        >
+          {isResending ? (
+            <RefreshCw className="h-4 w-4 animate-spin" />
+          ) : (
+            <Mail className="h-4 w-4" />
+          )}
+          <span>
+            {isResending ? 'Reenviando correo...' : 'Reenviar entrada por correo'}
           </span>
         </button>
 

@@ -28,6 +28,7 @@ import {
   EventCategory,
   EventItem,
   OrderCommercialStatus,
+  OrderListFilter,
   OrganizerTab,
   TicketOrder,
 } from '../types/veloztix';
@@ -37,6 +38,7 @@ import {
   ReconciliationSummary,
 } from '../services/apiClient';
 import { EventPosterArt } from '../components/EventPosterArt';
+import { TicketQrScannerPanel } from '../components/TicketQrScannerPanel';
 import {
   formatIsoDateToSpanishLabel,
   formatTimeRangeToLabel,
@@ -59,10 +61,10 @@ interface OrganizerPortalViewProps {
   reconciliation: ReconciliationSummary;
   analytics: AudienceAnalyticsSummary;
   bcvRate?: BcvExchangeRateInfo;
-  ordersFilter?: 'all' | OrderCommercialStatus;
+  ordersFilter?: OrderListFilter;
   ordersPagination?: PaginationMeta;
   ordersTotalCount?: number;
-  onChangeOrderFilter?: (filter: 'all' | OrderCommercialStatus) => void;
+  onChangeOrderFilter?: (filter: OrderListFilter) => void;
   onChangeOrdersPage?: (page: number) => void;
   onChangeReconciliationPage?: (page: number) => void;
   onCreateEvent: (input: CreateNewEventInput) => void;
@@ -71,6 +73,7 @@ interface OrganizerPortalViewProps {
   onExecuteReconciliation: () => Promise<void>;
   onPreviewEventAsBuyer: (event: EventItem) => void;
   onRefreshAnalytics?: () => void | Promise<void>;
+  onTicketRedeemed?: () => void;
 }
 
 interface NewEventDraftState {
@@ -167,12 +170,11 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
   onExecuteReconciliation,
   onPreviewEventAsBuyer,
   onRefreshAnalytics,
+  onTicketRedeemed,
 }) => {
   const activeRateBs = bcvRate?.rate_bs ?? BCV_RATE_BS;
   const [activeTab, setActiveTab] = useState<OrganizerTab>('events');
-  const [localOrderFilter, setLocalOrderFilter] = useState<
-    'all' | OrderCommercialStatus
-  >('all');
+  const [localOrderFilter, setLocalOrderFilter] = useState<OrderListFilter>('all');
   const orderFilter = controlledFilter ?? localOrderFilter;
 
   const todayIso = getTodayIsoDate();
@@ -324,15 +326,28 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
     ? orders
     : orderFilter === 'all'
     ? orders
+    : orderFilter === 'redeemed'
+    ? orders.filter((o) => Boolean(o.isRedeemed))
     : orders.filter((o) => o.status === orderFilter);
 
-  const statusBadge = (status: OrderCommercialStatus) => {
+  const statusBadge = (
+    status: OrderCommercialStatus,
+    isRedeemed?: boolean
+  ) => {
     if (status === 'paid') {
       return (
-        <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-300">
-          <CheckCircle2 className="h-3.5 w-3.5" />
-          Pagada
-        </span>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/30 bg-emerald-500/15 px-3 py-1 text-xs font-semibold text-emerald-300">
+            <CheckCircle2 className="h-3.5 w-3.5" />
+            Pagada
+          </span>
+          {isRedeemed && (
+            <span className="inline-flex items-center gap-1 rounded-full border border-violet-400/40 bg-violet-500/20 px-2.5 py-1 text-xs font-bold text-violet-200">
+              <QrCode className="h-3 w-3" />
+              Reclamada
+            </span>
+          )}
+        </div>
       );
     }
     if (status === 'pending') {
@@ -457,6 +472,19 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
         >
           <Sparkles className="h-4 w-4" />
           <span>Analítica de Audiencia (VelozTix Pro)</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('scanner')}
+          className={`flex items-center gap-2 whitespace-nowrap rounded-xl px-4 py-2.5 text-sm font-semibold transition ${
+            activeTab === 'scanner'
+              ? 'bg-emerald-500 text-zinc-950 shadow-sm'
+              : 'text-zinc-400 hover:text-white'
+          }`}
+        >
+          <QrCode className="h-4 w-4" />
+          <span>Control de Acceso (Escáner QR)</span>
         </button>
       </div>
 
@@ -613,6 +641,7 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
                 [
                   { id: 'all', label: 'Todas' },
                   { id: 'paid', label: 'Pagadas' },
+                  { id: 'redeemed', label: 'Reclamadas' },
                   { id: 'pending', label: 'Pendientes' },
                   { id: 'cancelled', label: 'Anuladas' },
                 ] as const
@@ -690,7 +719,9 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
                       </span>
                     </td>
 
-                    <td className="px-4 py-4">{statusBadge(ord.status)}</td>
+                    <td className="px-4 py-4">
+                      {statusBadge(ord.status, ord.isRedeemed)}
+                    </td>
 
                     <td className="px-4 py-4 text-right">
                       <div className="inline-flex items-center gap-2">
@@ -1003,8 +1034,8 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
             </div>
           </div>
 
-          {/* 4 Tarjetas Comerciales Conectadas a Salidas Reales de IA */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {/* 5 Tarjetas Comerciales Conectadas a Salidas Reales de IA y SQLite */}
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
             <div className="rounded-3xl border border-zinc-800 bg-zinc-900/90 p-5">
               <div className="flex items-center justify-between text-xs font-semibold text-zinc-400">
                 <span>Visitas y sesiones evaluadas</span>
@@ -1083,6 +1114,23 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
                   (SQLite en vivo)
                 </p>
               )}
+            </div>
+
+            <div className="rounded-3xl border border-amber-500/35 bg-gradient-to-br from-amber-950/30 to-zinc-900 p-5">
+              <div className="flex items-center justify-between text-xs font-semibold text-amber-300">
+                <span>Entradas sin usar</span>
+                <Ticket className="h-4 w-4 text-amber-400" />
+              </div>
+              <p className="mt-3 text-3xl font-extrabold text-white">
+                {analytics.activeUnusedTickets.toLocaleString('es-VE')}
+              </p>
+              <p className="mt-1 text-xs text-amber-200/90">
+                {analytics.redeemedTickets.toLocaleString('es-VE')} canjeadas ·{' '}
+                {analytics.attendanceRatePct}% asistencia en puerta
+              </p>
+              <p className="mt-1 text-[11px] text-zinc-400">
+                (Métrica real desde SQLite)
+              </p>
             </div>
           </div>
 
@@ -1195,6 +1243,13 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {/* ===================================================================== */}
+      {/* PESTAÑA 5: CONTROL DE ACCESO (ESCÁNER QR ANTI-REPLAY)                 */}
+      {/* ===================================================================== */}
+      {activeTab === 'scanner' && (
+        <TicketQrScannerPanel onTicketRedeemed={onTicketRedeemed} />
       )}
 
       {/* ===================================================================== */}

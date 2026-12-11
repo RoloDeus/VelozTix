@@ -137,6 +137,47 @@ export interface WebhookAckResponseDto {
   audit_trace_id: string;
 }
 
+export type TicketEmailDispatchMode =
+  | '[SIMULADO - DESPACHO DE CORREO]'
+  | 'SMTP_LIVE';
+
+export interface ResendTicketEmailResponseDto {
+  status: 'dispatched';
+  order_id: string;
+  ticket_id: string;
+  masked_email: string;
+  dispatched_at_utc: string;
+  dispatch_mode: TicketEmailDispatchMode;
+  audit_trace_id: string;
+}
+
+export interface MerchantOrderItemDto {
+  order_id: string;
+  event_id: string;
+  event_title: string;
+  merchant_id: string;
+  customer_hash: string;
+  dni_masked: string;
+  phone_masked: string;
+  status: string;
+  quantity: number;
+  bcv_exchange_rate: number;
+  gross_amount_bs: number;
+  fee_amount_bs: number;
+  net_amount_bs: number;
+  payment_reference: string | null;
+  de37_rrn: string;
+  ticket_count: number;
+  redeemed_tickets_count: number;
+  is_redeemed: boolean;
+  active_ticket_qr: string | null;
+  profile_tag: string;
+  has_pending_issue: boolean;
+  reconciliation_state: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface ErrorResponseDto {
   error_code: string;
   message: string;

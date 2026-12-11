@@ -1,6 +1,7 @@
 import { IClock } from './clock.js';
 import { TelemetryRepository } from '../db/repositories/telemetry.repository.js';
 import { OrderRepository } from '../db/repositories/order.repository.js';
+import { TicketRepository } from '../db/repositories/ticket.repository.js';
 import { CommercialProfileTag, Verdict } from '../types/domain.js';
 
 export interface MerchantInsightsResponseDto {
@@ -8,6 +9,9 @@ export interface MerchantInsightsResponseDto {
   total_event_views: number;
   settled_orders_count: number;
   total_tickets_sold: number;
+  active_unused_tickets: number;
+  redeemed_tickets: number;
+  attendance_rate_pct: number;
   conversion_rate_pct: number;
   profile_distribution: {
     direct_fans_count: number;
@@ -53,7 +57,8 @@ export class AnalyticsService {
   constructor(
     private clock: IClock,
     private telemetryRepo: TelemetryRepository,
-    private orderRepo: OrderRepository
+    private orderRepo: OrderRepository,
+    private ticketRepo?: TicketRepository
   ) {}
 
   recordEventView(): number {
@@ -82,6 +87,17 @@ export class AnalyticsService {
       (sum, o) => sum + o.quantity,
       0
     );
+
+    const allTickets = this.ticketRepo ? this.ticketRepo.findAll() : [];
+    const activeUnusedTickets = allTickets.filter(
+      (t) => t.status === 'ACTIVE'
+    ).length;
+    const redeemedTickets = allTickets.filter((t) => t.status === 'USED').length;
+    const validAttendanceDenominator = activeUnusedTickets + redeemedTickets;
+    const attendanceRatePct =
+      validAttendanceDenominator > 0
+        ? Number(((redeemedTickets / validAttendanceDenominator) * 100).toFixed(1))
+        : 0;
 
     const conversionRatePct =
       totalSessionsEvaluated > 0
@@ -156,6 +172,9 @@ export class AnalyticsService {
       total_event_views: totalEventViews,
       settled_orders_count: settledOrdersCount,
       total_tickets_sold: totalTicketsSold,
+      active_unused_tickets: activeUnusedTickets,
+      redeemed_tickets: redeemedTickets,
+      attendance_rate_pct: attendanceRatePct,
       conversion_rate_pct: conversionRatePct,
       profile_distribution: {
         direct_fans_count: directFansCount,
