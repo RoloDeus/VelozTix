@@ -123,6 +123,176 @@ paths:
               schema:
                 $ref: '#/components/schemas/ErrorResponse'
 
+  /api/v1/orders/{order_id}/resend-email:
+    post:
+      tags:
+        - Orders
+      summary: Reenviar entrada digital con QR JWT al correo del comprador (bóveda AES-256-GCM)
+      description: |
+        Desencola/reenvía el pase digital (evento, fecha, lugar, cantidad de pases, código de boleto y token QR JWT libre de PII)
+        descifrando efímeramente en memoria el correo electrónico desde `BUYERS_PII_VAULT` (sin persistirlo en texto claro en `ORDERS`, `TICKETS` ni logs).
+        Registra una traza inmutable `TICKET_EMAIL_DISPATCHED` en `AUDIT_LEDGER` vinculada únicamente a `customer_hash` y `order_id` (SUDEBAN Res. 641.10 / 001-21).
+        Protegido por rate limiting contra abuso (HTTP 429). Solo disponible para órdenes en estado `SETTLED` o `RECONCILED` con boletos no revocados.
+      operationId: resendOrderTicketEmail
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
+      parameters:
+        - name: order_id
+          in: path
+          required: true
+          description: Identificador único de la orden liquidada o conciliada en VelozTix.
+          schema:
+            type: string
+            example: "ord_vz_98234710"
+      responses:
+        '200':
+          description: Entrada digital despachada exitosamente (modo SMTP_LIVE o respaldo simulado determinístico).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ResendTicketEmailResponse'
+        '400':
+          description: Identificador de orden inválido.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Credenciales de autenticación ausentes o inválidas.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Orden no encontrada en el registro transaccional.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: La orden está pendiente, revertida o sus boletos fueron revocados (`ORDER_NOT_ELIGIBLE` / `TICKET_REVOKED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '429':
+          description: Límite de solicitudes de reenvío excedido (`RATE_LIMIT_EXCEEDED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/merchant/tickets/scan:
+    post:
+      tags:
+        - Orders
+      summary: Validar y redimir un boleto QR JWT en puerta con control estricto anti-replay
+      description: |
+        Verifica la firma criptográfica HMAC-SHA256 del token QR JWT (`JWT_TICKET_SECRET`), valida correspondencia en SQLite
+        y ejecuta una transición atómica `ACTIVE -> USED` registrando `used_at_utc` y `redeemed_by_gate`.
+        Asienta trazas inmutables `TICKET_REDEEMED`, `TICKET_REPLAY_BLOCKED` o `TICKET_REVOKED_SCAN_ATTEMPT` en `AUDIT_LEDGER` (0% PII).
+      operationId: scanMerchantTicketQr
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TicketScanRequest'
+      responses:
+        '200':
+          description: Boleto válido y redimido exitosamente (`ACCESS_GRANTED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketScanSuccessResponse'
+        '401':
+          description: Token QR manipulado, malformado o credenciales de autenticación inválidas (`INVALID_TICKET_QR`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Boleto revocado o asociado a una orden no liquidada (`TICKET_REVOKED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '409':
+          description: Boleto ya utilizado previamente (`TICKET_ALREADY_USED`), devuelve `used_at_utc` y `redeemed_by_gate` del primer escaneo.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/TicketReplayConflictResponse'
+        '429':
+          description: Límite de solicitudes excedido (`RATE_LIMIT_EXCEEDED`).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/v1/merchant/orders:
+    get:
+      tags:
+        - Orders
+      summary: Listar órdenes paginadas del Portal Organizador con estado de redención en puerta
+      operationId: listMerchantOrders
+      security:
+        - BearerAuth: []
+        - ApiKeyAuth: []
+      parameters:
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 1
+        - name: page_size
+          in: query
+          schema:
+            type: integer
+            default: 10
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [all, paid, pending, cancelled, redeemed]
+            default: all
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [recent, reconciliation_priority]
+            default: recent
+      responses:
+        '200':
+          description: Lista paginada de órdenes enriquecidas con estado de redención (`is_redeemed`, `redeemed_tickets_count`).
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items:
+                      $ref: '#/components/schemas/MerchantOrderItem'
+
+  /api/v1/analytics/merchant-insights:
+    get:
+      tags:
+        - Orders
+      summary: Analítica agregada anonimizada VelozTix Pro (IA, conversión y asistencia real en puerta)
+      operationId: getMerchantInsights
+      responses:
+        '200':
+          description: Métricas agregadas desde SQLite sin PII (incluye active_unused_tickets, redeemed_tickets y attendance_rate_pct).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/MerchantInsightsResponse'
+
   /api/v1/webhooks/pago-movil:
     post:
       tags:
@@ -200,7 +370,7 @@ paths:
           in: query
           schema:
             type: string
-            enum: [REJECT_BOT, AUTHORIZED, CAPTURED, REVERSED, RECONCILED, ANOMALY]
+            enum: [REJECT_BOT, AUTHORIZED, CAPTURED, REVERSED, RECONCILED, ANOMALY, TICKET_EMAIL_DISPATCHED, TICKET_REDEEMED, TICKET_REPLAY_BLOCKED, TICKET_REVOKED_SCAN_ATTEMPT]
       responses:
         '200':
           description: Página de trazas inmutables del ledger de auditoría.
@@ -639,6 +809,80 @@ components:
           example: 0.96
         message:
           type: string
+
+    MerchantOrderItem:
+      type: object
+      required:
+        - order_id
+        - event_id
+        - status
+        - quantity
+        - ticket_count
+        - redeemed_tickets_count
+        - is_redeemed
+      properties:
+        order_id:
+          type: string
+        event_id:
+          type: string
+        event_title:
+          type: string
+        status:
+          type: string
+        quantity:
+          type: integer
+        ticket_count:
+          type: integer
+        redeemed_tickets_count:
+          type: integer
+          description: Cantidad de boletos en estado USED asociados a esta orden.
+          example: 1
+        is_redeemed:
+          type: boolean
+          description: Indica si al menos un boleto de la orden ya fue reclamado/redimido en puerta.
+          example: true
+        dni_masked:
+          type: string
+        phone_masked:
+          type: string
+        gross_amount_bs:
+          type: number
+        created_at:
+          type: string
+          format: date-time
+
+    MerchantInsightsResponse:
+      type: object
+      required:
+        - total_sessions_evaluated
+        - settled_orders_count
+        - total_tickets_sold
+        - active_unused_tickets
+        - redeemed_tickets
+        - attendance_rate_pct
+      properties:
+        total_sessions_evaluated:
+          type: integer
+        settled_orders_count:
+          type: integer
+        total_tickets_sold:
+          type: integer
+        active_unused_tickets:
+          type: integer
+          description: Boletos válidos en estado ACTIVE aún sin escanear en puerta (excluye REVOKED).
+          example: 14
+        redeemed_tickets:
+          type: integer
+          description: Boletos en estado USED ya escaneados en puerta.
+          example: 6
+        attendance_rate_pct:
+          type: number
+          format: float
+          description: Porcentaje de asistencia real redondeado a 1 decimal.
+          example: 30.0
+        conversion_rate_pct:
+          type: number
+          format: float
           example: "Orden rechazada por políticas de seguridad: se detectó patrón de automatización o acaparamiento de entradas (scalping)."
         audit_trace_id:
           type: string
@@ -815,8 +1059,286 @@ components:
           example: "INVALID_SIGNATURE"
         message:
           type: string
+
+    MerchantOrderItem:
+      type: object
+      required:
+        - order_id
+        - event_id
+        - status
+        - quantity
+        - ticket_count
+        - redeemed_tickets_count
+        - is_redeemed
+      properties:
+        order_id:
+          type: string
+        event_id:
+          type: string
+        event_title:
+          type: string
+        status:
+          type: string
+        quantity:
+          type: integer
+        ticket_count:
+          type: integer
+        redeemed_tickets_count:
+          type: integer
+          description: Cantidad de boletos en estado USED asociados a esta orden.
+          example: 1
+        is_redeemed:
+          type: boolean
+          description: Indica si al menos un boleto de la orden ya fue reclamado/redimido en puerta.
+          example: true
+        dni_masked:
+          type: string
+        phone_masked:
+          type: string
+        gross_amount_bs:
+          type: number
+        created_at:
+          type: string
+          format: date-time
+
+    MerchantInsightsResponse:
+      type: object
+      required:
+        - total_sessions_evaluated
+        - settled_orders_count
+        - total_tickets_sold
+        - active_unused_tickets
+        - redeemed_tickets
+        - attendance_rate_pct
+      properties:
+        total_sessions_evaluated:
+          type: integer
+        settled_orders_count:
+          type: integer
+        total_tickets_sold:
+          type: integer
+        active_unused_tickets:
+          type: integer
+          description: Boletos válidos en estado ACTIVE aún sin escanear en puerta (excluye REVOKED).
+          example: 14
+        redeemed_tickets:
+          type: integer
+          description: Boletos en estado USED ya escaneados en puerta.
+          example: 6
+        attendance_rate_pct:
+          type: number
+          format: float
+          description: Porcentaje de asistencia real redondeado a 1 decimal.
+          example: 30.0
+        conversion_rate_pct:
+          type: number
+          format: float
           example: "La firma criptográfica HMAC-SHA256 del webhook no es válida o no coincide con el payload."
         details:
           type: string
           nullable: true
           example: "Header X-Signature ausente o corrupto."
+
+    ResendTicketEmailResponse:
+      type: object
+      required:
+        - status
+        - order_id
+        - ticket_id
+        - masked_email
+        - dispatched_at_utc
+        - dispatch_mode
+        - audit_trace_id
+      properties:
+        status:
+          type: string
+          enum:
+            - dispatched
+          example: "dispatched"
+        order_id:
+          type: string
+          example: "ord_vz_98234710"
+        ticket_id:
+          type: string
+          example: "tkt_vz_551209"
+        masked_email:
+          type: string
+          description: Correo electrónico del comprador enmascarado sin exponer PII completo.
+          example: "cu***@dominio.com"
+        dispatched_at_utc:
+          type: string
+          format: date-time
+          example: "2026-12-11T13:15:00.000Z"
+        dispatch_mode:
+          type: string
+          enum:
+            - "[SIMULADO - DESPACHO DE CORREO]"
+            - "SMTP_LIVE"
+          example: "[SIMULADO - DESPACHO DE CORREO]"
+        audit_trace_id:
+          type: string
+          description: Identificador de la traza inmutable `TICKET_EMAIL_DISPATCHED` registrada en `AUDIT_LEDGER`.
+          example: "aud_eml_a1b2c3d4"
+
+    TicketScanRequest:
+      type: object
+      required:
+        - qr_token
+      properties:
+        qr_token:
+          type: string
+          description: Token JWT HMAC-SHA256 extraído del código QR del boleto digital.
+          example: "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ0aWNrZXRfaWQiOiJ0a3RfdnpfMTIzNDU2IiwiZXZlbnRfaWQiOiJldnQtY3liZXJmZXN0LTI2Iiwibm9uY2UiOiJBMUIyQzNENCJ9.sig"
+        gate_label:
+          type: string
+          description: Nombre o identificador de la puerta o punto de control.
+          example: "Puerta Principal"
+
+    TicketScanSuccessResponse:
+      type: object
+      required:
+        - status
+        - verdict
+        - ticket_id
+        - order_id
+        - event_id
+        - event_name
+        - quantity
+        - holder_dni_masked
+        - used_at_utc
+        - redeemed_by_gate
+        - audit_trace_id
+      properties:
+        status:
+          type: string
+          enum: [redeemed]
+        verdict:
+          type: string
+          enum: [ACCESS_GRANTED]
+        ticket_id:
+          type: string
+        order_id:
+          type: string
+        event_id:
+          type: string
+        event_name:
+          type: string
+        quantity:
+          type: integer
+        holder_dni_masked:
+          type: string
+          example: "V-28.***.789"
+        holder_phone_masked:
+          type: string
+          example: "0414***7890"
+        used_at_utc:
+          type: string
+          format: date-time
+        redeemed_by_gate:
+          type: string
+          example: "Puerta Principal"
+        audit_trace_id:
+          type: string
+          example: "aud_rdm_1a2b3c4d"
+
+    TicketReplayConflictResponse:
+      type: object
+      required:
+        - error_code
+        - ticket_id
+        - order_id
+        - used_at_utc
+        - redeemed_by_gate
+        - audit_trace_id
+        - message
+      properties:
+        error_code:
+          type: string
+          example: "TICKET_ALREADY_USED"
+        ticket_id:
+          type: string
+        order_id:
+          type: string
+        used_at_utc:
+          type: string
+          format: date-time
+        redeemed_by_gate:
+          type: string
+        audit_trace_id:
+          type: string
+        message:
+          type: string
+
+    MerchantOrderItem:
+      type: object
+      required:
+        - order_id
+        - event_id
+        - status
+        - quantity
+        - ticket_count
+        - redeemed_tickets_count
+        - is_redeemed
+      properties:
+        order_id:
+          type: string
+        event_id:
+          type: string
+        event_title:
+          type: string
+        status:
+          type: string
+        quantity:
+          type: integer
+        ticket_count:
+          type: integer
+        redeemed_tickets_count:
+          type: integer
+          description: Cantidad de boletos en estado USED asociados a esta orden.
+          example: 1
+        is_redeemed:
+          type: boolean
+          description: Indica si al menos un boleto de la orden ya fue reclamado/redimido en puerta.
+          example: true
+        dni_masked:
+          type: string
+        phone_masked:
+          type: string
+        gross_amount_bs:
+          type: number
+        created_at:
+          type: string
+          format: date-time
+
+    MerchantInsightsResponse:
+      type: object
+      required:
+        - total_sessions_evaluated
+        - settled_orders_count
+        - total_tickets_sold
+        - active_unused_tickets
+        - redeemed_tickets
+        - attendance_rate_pct
+      properties:
+        total_sessions_evaluated:
+          type: integer
+        settled_orders_count:
+          type: integer
+        total_tickets_sold:
+          type: integer
+        active_unused_tickets:
+          type: integer
+          description: Boletos válidos en estado ACTIVE aún sin escanear en puerta (excluye REVOKED).
+          example: 14
+        redeemed_tickets:
+          type: integer
+          description: Boletos en estado USED ya escaneados en puerta.
+          example: 6
+        attendance_rate_pct:
+          type: number
+          format: float
+          description: Porcentaje de asistencia real redondeado a 1 decimal.
+          example: 30.0
+        conversion_rate_pct:
+          type: number
+          format: float

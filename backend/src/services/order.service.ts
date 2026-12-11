@@ -166,6 +166,9 @@ export class OrderService {
 
     // 3. Vault & PII protection (AES-256-GCM + Customer Hash)
     const customerHash = this.cryptoService.generateCustomerHash(dto.buyer_pii);
+    const encryptedFullName = dto.buyer_pii.full_name
+      ? this.cryptoService.encryptGcm(dto.buyer_pii.full_name)
+      : null;
     const encryptedDni = this.cryptoService.encryptGcm(dto.buyer_pii.national_id);
     const encryptedPhone = this.cryptoService.encryptGcm(dto.buyer_pii.phone_number);
     const encryptedEmail = this.cryptoService.encryptGcm(dto.buyer_pii.email);
@@ -174,6 +177,7 @@ export class OrderService {
 
     this.vaultRepo.upsert({
       customer_hash: customerHash,
+      encrypted_full_name: encryptedFullName,
       encrypted_dni: encryptedDni,
       encrypted_phone: encryptedPhone,
       encrypted_email: encryptedEmail,

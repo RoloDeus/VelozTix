@@ -6,6 +6,7 @@ import { OrderRepository } from '../db/repositories/order.repository.js';
 import { TicketRepository } from '../db/repositories/ticket.repository.js';
 import { AuditRepository } from '../db/repositories/audit.repository.js';
 import { IInstaWebGatewayAdapter } from './instaweb-adapter.service.js';
+import { TicketEmailService } from './ticket-email.service.js';
 import {
   PagoMovilWebhookPayloadDto,
   WebhookAckResponseDto,
@@ -19,7 +20,8 @@ export class WebhookService {
     private orderRepo: OrderRepository,
     private ticketRepo: TicketRepository,
     private auditRepo: AuditRepository,
-    private instaWebAdapter?: IInstaWebGatewayAdapter
+    private instaWebAdapter?: IInstaWebGatewayAdapter,
+    private ticketEmailService?: TicketEmailService
   ) {}
 
   async processPagoMovilWebhook(params: {
@@ -328,6 +330,19 @@ export class WebhookService {
       }),
       created_at_utc: nowIso,
     });
+
+    // Despacho automático de entrada digital por correo sin revertir el pago SETTLED en caso de fallo
+    if (this.ticketEmailService) {
+      try {
+        await this.ticketEmailService.dispatchForOrder(order.order_id, {
+          trigger: 'AUTOMATIC_ON_SETTLEMENT',
+        });
+      } catch {
+        console.warn(
+          `[TicketEmailService] Error no bloqueante al despachar correo para orden ${order.order_id}; pago SETTLED preservado.`
+        );
+      }
+    }
 
     const response: WebhookAckResponseDto = {
       status: 'captured',

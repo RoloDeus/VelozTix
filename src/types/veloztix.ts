@@ -11,7 +11,8 @@ export type OrganizerTab =
   | 'events'
   | 'orders'
   | 'reconciliation'
-  | 'analytics';
+  | 'analytics'
+  | 'scanner';
 
 export type EventCategory =
   | 'Música & Fiestas'
@@ -57,6 +58,8 @@ export interface BuyerCheckoutForm {
 }
 
 export type OrderCommercialStatus = 'paid' | 'pending' | 'cancelled';
+
+export type OrderListFilter = 'all' | OrderCommercialStatus | 'redeemed';
 
 export interface PagoMovilInstructions {
   bankName: string;
@@ -155,6 +158,8 @@ export interface TicketOrder {
   pagoMovil: PagoMovilInstructions;
   gatePassQr: string;
   reconciled: boolean;
+  redeemedTicketsCount?: number;
+  isRedeemed?: boolean;
   buyerProfileInternal: 'fan_directo' | 'indeciso';
 }
 

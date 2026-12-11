@@ -24,6 +24,13 @@ export interface AppConfig {
   aiInternalToken?: string;
   adminInternalToken?: string;
   corsOrigins?: string[];
+  smtp?: {
+    host?: string;
+    port?: number;
+    user?: string;
+    pass?: string;
+    from?: string;
+  };
 }
 
 const nodeEnv = process.env.NODE_ENV || 'development';
@@ -99,6 +106,17 @@ function resolveAdminInternalToken(): string {
   return envToken || crypto.randomBytes(24).toString('hex');
 }
 
+function resolveOptionalEnv(varName: string): string | undefined {
+  const raw = process.env[varName]?.trim();
+  if (!raw || (raw.startsWith('<') && raw.endsWith('>'))) {
+    return undefined;
+  }
+  return raw;
+}
+
+const rawSmtpPort = resolveOptionalEnv('SMTP_PORT');
+const parsedSmtpPort = rawSmtpPort ? Number(rawSmtpPort) : undefined;
+
 export const config: AppConfig = {
   port: Number(process.env.PORT) || 8000,
   host: process.env.HOST || '0.0.0.0',
@@ -132,4 +150,11 @@ export const config: AppConfig = {
   aiInternalToken: resolveAiInternalToken(),
   adminInternalToken: resolveAdminInternalToken(),
   corsOrigins,
+  smtp: {
+    host: resolveOptionalEnv('SMTP_HOST'),
+    port: parsedSmtpPort && Number.isFinite(parsedSmtpPort) ? parsedSmtpPort : undefined,
+    user: resolveOptionalEnv('SMTP_USER'),
+    pass: resolveOptionalEnv('SMTP_PASS'),
+    from: resolveOptionalEnv('SMTP_FROM'),
+  },
 };

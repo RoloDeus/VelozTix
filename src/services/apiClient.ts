@@ -9,7 +9,7 @@ import {
   EventItem,
   FLAT_FEE_PER_TICKET_USD,
   INVENTORY_HOLD_TTL_SECONDS,
-  OrderCommercialStatus,
+  OrderListFilter,
   ORDER_TTL_SECONDS,
   PosterTheme,
   ReconciliationRow,
@@ -933,6 +933,197 @@ export function cancelOrReverseTicketOrder(orderId: string): TicketOrder {
   return updated;
 }
 
+export interface TicketEmailDispatchResult {
+  status: 'dispatched';
+  order_id: string;
+  ticket_id: string;
+  masked_email: string;
+  dispatched_at_utc: string;
+  dispatch_mode: '[SIMULADO - DESPACHO DE CORREO]' | 'SMTP_LIVE';
+  audit_trace_id: string;
+}
+
+/**
+ * Reenvía la entrada digital al correo electrónico cifrado en bóveda del comprador.
+ * Llama a POST /api/v1/orders/:order_id/resend-email con fallback determinístico en modo demo/offline.
+ */
+export async function resendTicketOrderEmail(
+  orderId: string
+): Promise<TicketEmailDispatchResult> {
+  const existing = ordersStore.find((o) => o.id === orderId);
+
+  try {
+    const secureHeaders = await buildSecureRequestHeaders({ order_id: orderId });
+    const response = await fetch(
+      `${BACKEND_BASE_URL}/orders/${encodeURIComponent(orderId)}/resend-email`,
+      {
+        method: 'POST',
+        headers: {
+          ...secureHeaders,
+          'X-VelozTix-API-Key': API_KEY,
+        },
+      }
+    );
+
+    if (response.ok) {
+      isBackendLive = true;
+      return (await response.json()) as TicketEmailDispatchResult;
+    }
+
+    if (
+      response.status === 400 ||
+      response.status === 401 ||
+      response.status === 404 ||
+      response.status === 409 ||
+      response.status === 429
+    ) {
+      isBackendLive = true;
+      const errBody = await response.json().catch(() => null);
+      if (!(response.status === 404 && existing)) {
+        throw new Error(
+          errBody?.message || 'No pudimos reenviar tu entrada en este momento.'
+        );
+      }
+    }
+  } catch (err: any) {
+    if (
+      err instanceof Error &&
+      isBackendLive &&
+      !err.message.toLowerCase().includes('fetch')
+    ) {
+      throw err;
+    }
+  }
+
+  if (!existing || existing.status !== 'paid') {
+    throw new Error(
+      'La orden debe estar pagada y vigente para reenviar la entrada por correo.'
+    );
+  }
+
+  return {
+    status: 'dispatched',
+    order_id: existing.id,
+    ticket_id: `tkt_demo_${existing.id.replace(/[^a-zA-Z0-9]/g, '').slice(-6)}`,
+    masked_email: existing.maskedEmail,
+    dispatched_at_utc: new Date().toISOString(),
+    dispatch_mode: '[SIMULADO - DESPACHO DE CORREO]',
+    audit_trace_id: `aud_eml_${Date.now().toString(16)}`,
+  };
+}
+
+export interface TicketScanVerdict {
+  outcome: 'ACCESS_GRANTED' | 'ALREADY_USED' | 'INVALID_OR_REVOKED';
+  http_status: number;
+  error_code?: string;
+  message: string;
+  ticket_id?: string;
+  order_id?: string;
+  event_id?: string;
+  event_name?: string;
+  quantity?: number;
+  holder_dni_masked?: string;
+  holder_phone_masked?: string;
+  used_at_utc?: string;
+  redeemed_by_gate?: string;
+  audit_trace_id?: string;
+}
+
+/**
+ * Valida y redime en puerta un token QR JWT de entrada digital contra POST /api/v1/merchant/tickets/scan.
+ */
+export async function scanMerchantTicketQr(
+  qrToken: string,
+  gateLabel = 'Puerta Principal'
+): Promise<TicketScanVerdict> {
+  const payload = {
+    qr_token: qrToken.trim(),
+    gate_label: gateLabel.trim() || 'Puerta Principal',
+  };
+
+  try {
+    const secureHeaders = await buildSecureRequestHeaders(payload);
+    const response = await fetch(`${BACKEND_BASE_URL}/merchant/tickets/scan`, {
+      method: 'POST',
+      headers: {
+        ...secureHeaders,
+        'X-VelozTix-API-Key': API_KEY,
+      },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await response.json().catch(() => ({}));
+
+    if (response.ok) {
+      isBackendLive = true;
+      return {
+        outcome: 'ACCESS_GRANTED',
+        http_status: response.status,
+        message: 'Entrada verificada y redimida exitosamente en puerta.',
+        ticket_id: data.ticket_id,
+        order_id: data.order_id,
+        event_id: data.event_id,
+        event_name: data.event_name,
+        quantity: data.quantity,
+        holder_dni_masked: data.holder_dni_masked,
+        holder_phone_masked: data.holder_phone_masked,
+        used_at_utc: data.used_at_utc,
+        redeemed_by_gate: data.redeemed_by_gate,
+        audit_trace_id: data.audit_trace_id,
+      };
+    }
+
+    if (response.status === 409) {
+      isBackendLive = true;
+      return {
+        outcome: 'ALREADY_USED',
+        http_status: 409,
+        error_code: data.error_code || 'TICKET_ALREADY_USED',
+        message:
+          data.message ||
+          'Entrada ya utilizada previamente. Intento de reingreso bloqueado.',
+        ticket_id: data.ticket_id,
+        order_id: data.order_id,
+        used_at_utc: data.used_at_utc,
+        redeemed_by_gate: data.redeemed_by_gate,
+        audit_trace_id: data.audit_trace_id,
+      };
+    }
+
+    if (response.status === 401 || response.status === 403 || response.status === 429) {
+      isBackendLive = true;
+      return {
+        outcome: 'INVALID_OR_REVOKED',
+        http_status: response.status,
+        error_code:
+          data.error_code ||
+          (response.status === 403 ? 'TICKET_REVOKED' : 'INVALID_TICKET_QR'),
+        message:
+          data.message ||
+          'El código QR no es válido, fue manipulado o el boleto fue revocado.',
+        ticket_id: data.ticket_id,
+        order_id: data.order_id,
+        audit_trace_id: data.audit_trace_id,
+      };
+    }
+
+    return {
+      outcome: 'INVALID_OR_REVOKED',
+      http_status: response.status,
+      error_code: data.error_code || 'SCAN_ERROR',
+      message: data.message || 'No se pudo validar el código QR en este momento.',
+    };
+  } catch {
+    return {
+      outcome: 'INVALID_OR_REVOKED',
+      http_status: 0,
+      error_code: 'BACKEND_UNREACHABLE',
+      message:
+        'No se pudo conectar con el servidor de validación de VelozTix. Verifica que el backend esté activo.',
+    };
+  }
+}
+
 // ============================================================================
 // PORTAL ORGANIZADOR: ÓRDENES, CONCILIACIÓN Y ANALÍTICA COMERCIAL
 // ============================================================================
@@ -968,7 +1159,7 @@ export interface PaginatedOrdersResult {
 export interface FetchOrganizerOrdersParams {
   page?: number;
   pageSize?: number;
-  status?: 'all' | OrderCommercialStatus;
+  status?: OrderListFilter;
   sort?: 'recent' | 'reconciliation_priority';
 }
 
@@ -986,6 +1177,8 @@ interface BackendMerchantOrderDto {
   payment_reference: string | null;
   de37_rrn: string;
   ticket_count: number;
+  redeemed_tickets_count?: number;
+  is_redeemed?: boolean;
   active_ticket_qr: string | null;
   profile_tag: string;
   has_pending_issue: boolean;
@@ -1062,6 +1255,8 @@ function mapRemoteOrderToTicketOrder(ord: BackendMerchantOrderDto): TicketOrder 
     },
     gatePassQr: ord.active_ticket_qr || '',
     reconciled: ord.status === 'RECONCILED',
+    redeemedTicketsCount: ord.redeemed_tickets_count ?? 0,
+    isRedeemed: Boolean(ord.is_redeemed),
     buyerProfileInternal:
       ord.profile_tag === 'COMPRADOR_INDECISO' ? 'indeciso' : 'fan_directo',
   };
@@ -1070,11 +1265,13 @@ function mapRemoteOrderToTicketOrder(ord: BackendMerchantOrderDto): TicketOrder 
 function paginateLocalOrders(
   page: number,
   pageSize: number,
-  status: 'all' | OrderCommercialStatus
+  status: OrderListFilter
 ): PaginatedOrdersResult {
   const filtered =
     status === 'all'
       ? [...ordersStore]
+      : status === 'redeemed'
+      ? ordersStore.filter((o) => Boolean(o.isRedeemed))
       : ordersStore.filter((o) => o.status === status);
   const totalItems = filtered.length;
   const totalPages = Math.max(1, Math.ceil(totalItems / pageSize));
@@ -1485,6 +1682,9 @@ export interface AudienceAnalyticsSummary {
   blockedBotsCount: number;
   protectedTicketsCount: number;
   totalTicketsSold: number;
+  activeUnusedTickets: number;
+  redeemedTickets: number;
+  attendanceRatePct: number;
   avgLatencyMs: number;
   p95LatencyMs: number;
   isLiveBackend: boolean;
@@ -1549,6 +1749,9 @@ function buildLocalFallbackAnalytics(): AudienceAnalyticsSummary {
         blockedBotsCount: 0,
         protectedTicketsCount: 0,
         totalTicketsSold,
+        activeUnusedTickets: totalTicketsSold,
+        redeemedTickets: 0,
+        attendanceRatePct: 0,
         avgLatencyMs: 0,
         p95LatencyMs: 0,
         isLiveBackend: true,
@@ -1579,6 +1782,9 @@ function buildLocalFallbackAnalytics(): AudienceAnalyticsSummary {
       blockedBotsCount: effectiveBlockedBots,
       protectedTicketsCount: effectiveBlockedBots * 4,
       totalTicketsSold,
+      activeUnusedTickets: totalTicketsSold,
+      redeemedTickets: 0,
+      attendanceRatePct: 0,
       avgLatencyMs: liveTelemetryAnalytics.avg_inference_latency_ms,
       p95LatencyMs: liveTelemetryAnalytics.avg_inference_latency_ms,
       isLiveBackend: true,
@@ -1627,6 +1833,9 @@ function buildLocalFallbackAnalytics(): AudienceAnalyticsSummary {
     blockedBotsCount,
     protectedTicketsCount: protectedTicketsLocal,
     totalTicketsSold,
+    activeUnusedTickets: totalTicketsSold,
+    redeemedTickets: 0,
+    attendanceRatePct: 0,
     avgLatencyMs,
     p95LatencyMs,
     isLiveBackend: false,
@@ -1672,6 +1881,9 @@ export async function fetchLiveAudienceAnalytics(): Promise<AudienceAnalyticsSum
         protectedTicketsCount:
           data.anti_bot_protection?.protected_tickets_count ?? 0,
         totalTicketsSold: data.total_tickets_sold ?? 0,
+        activeUnusedTickets: data.active_unused_tickets ?? 0,
+        redeemedTickets: data.redeemed_tickets ?? 0,
+        attendanceRatePct: data.attendance_rate_pct ?? 0,
         avgLatencyMs: data.ai_latency_ms?.avg_ms ?? 0,
         p95LatencyMs: data.ai_latency_ms?.p95_ms ?? 0,
         isLiveBackend: true,

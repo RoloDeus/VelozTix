@@ -6,7 +6,7 @@ import {
   BuyerStep,
   CreateNewEventInput,
   EventItem,
-  OrderCommercialStatus,
+  OrderListFilter,
   TicketOrder,
 } from './types/veloztix';
 import {
@@ -48,7 +48,7 @@ export function App() {
 
   const [events, setEvents] = useState<EventItem[]>(() => getEventsCatalog());
   const [orders, setOrders] = useState<TicketOrder[]>(() => getAllOrders().slice(0, 10));
-  const [ordersFilter, setOrdersFilter] = useState<'all' | OrderCommercialStatus>('all');
+  const [ordersFilter, setOrdersFilter] = useState<OrderListFilter>('all');
   const [ordersPage, setOrdersPage] = useState<number>(1);
   const [ordersPagination, setOrdersPagination] = useState<PaginationMeta>(() => ({
     page: 1,
@@ -83,7 +83,7 @@ export function App() {
   }, []);
 
   const loadOrdersPage = useCallback(
-    async (page: number, status: 'all' | OrderCommercialStatus) => {
+    async (page: number, status: OrderListFilter) => {
       const res = await fetchLiveOrganizerOrders({
         page,
         pageSize: 10,
@@ -325,7 +325,7 @@ export function App() {
     setAnalytics(nextAnalytics);
   };
 
-  const handleChangeOrderFilter = (nextFilter: 'all' | OrderCommercialStatus) => {
+  const handleChangeOrderFilter = (nextFilter: OrderListFilter) => {
     setOrdersFilter(nextFilter);
     void loadOrdersPage(1, nextFilter);
   };
@@ -442,6 +442,10 @@ export function App() {
             onExecuteReconciliation={handleRunReconciliation}
             onPreviewEventAsBuyer={handlePreviewEventFromOrganizer}
             onRefreshAnalytics={refreshAnalyticsLive}
+            onTicketRedeemed={() => {
+              void loadOrdersPage(ordersPage, ordersFilter);
+              void refreshAnalyticsLive();
+            }}
           />
         )}
       </main>
