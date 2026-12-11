@@ -23,6 +23,10 @@ import { OrderService } from './services/order.service.js';
 import { WebhookService } from './services/webhook.service.js';
 import { ReconciliationService } from './services/reconciliation.service.js';
 import { AnalyticsService } from './services/analytics.service.js';
+import {
+  ISmtpTransport,
+  TicketEmailService,
+} from './services/ticket-email.service.js';
 
 export interface AppContainer {
   db: DatabaseSync;
@@ -47,6 +51,7 @@ export interface AppContainer {
   webhookService: WebhookService;
   reconciliationService: ReconciliationService;
   analyticsService: AnalyticsService;
+  ticketEmailService: TicketEmailService;
 }
 
 export function createContainer(
@@ -60,6 +65,8 @@ export function createContainer(
     instaWebAdapter?: IInstaWebGatewayAdapter;
     isoSwitch?: IIsoSwitchGateway;
     externalMockService?: ExternalSettlementMockService;
+    smtpTransport?: ISmtpTransport;
+    ticketEmailService?: TicketEmailService;
   } = {}
 ): AppContainer {
   const redis = new InMemoryRedisService(clock, options.startAutoSweep ?? true);
@@ -121,6 +128,21 @@ export function createContainer(
     config.nodeEnv === 'test'
   );
 
+  const ticketEmailService =
+    options.ticketEmailService ??
+    new TicketEmailService(
+      clock,
+      cryptoService,
+      orderRepo,
+      ticketRepo,
+      eventRepo,
+      merchantRepo,
+      vaultRepo,
+      auditRepo,
+      config.smtp,
+      options.smtpTransport
+    );
+
   const webhookService = new WebhookService(
     clock,
     redis,
@@ -128,7 +150,8 @@ export function createContainer(
     orderRepo,
     ticketRepo,
     auditRepo,
-    instaWebAdapter
+    instaWebAdapter,
+    ticketEmailService
   );
 
   const reconciliationService = new ReconciliationService(
@@ -146,7 +169,8 @@ export function createContainer(
   const analyticsService = new AnalyticsService(
     clock,
     telemetryRepo,
-    orderRepo
+    orderRepo,
+    ticketRepo
   );
 
   return {
@@ -172,5 +196,6 @@ export function createContainer(
     webhookService,
     reconciliationService,
     analyticsService,
+    ticketEmailService,
   };
 }

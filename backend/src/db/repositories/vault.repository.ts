@@ -15,10 +15,11 @@ export class VaultRepository {
   upsert(vault: BuyerPiiVault): void {
     const stmt = this.db.prepare(`
       INSERT INTO BUYERS_PII_VAULT (
-        customer_hash, encrypted_dni, encrypted_phone, encrypted_email,
+        customer_hash, encrypted_full_name, encrypted_dni, encrypted_phone, encrypted_email,
         phone_masked, dni_masked, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?)
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(customer_hash) DO UPDATE SET
+        encrypted_full_name = COALESCE(excluded.encrypted_full_name, BUYERS_PII_VAULT.encrypted_full_name),
         encrypted_dni = excluded.encrypted_dni,
         encrypted_phone = excluded.encrypted_phone,
         encrypted_email = excluded.encrypted_email,
@@ -28,6 +29,7 @@ export class VaultRepository {
 
     stmt.run(
       vault.customer_hash,
+      vault.encrypted_full_name ?? null,
       vault.encrypted_dni,
       vault.encrypted_phone,
       vault.encrypted_email,

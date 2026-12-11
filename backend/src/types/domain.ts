@@ -42,7 +42,11 @@ export type AuditEventType =
   | 'CAPTURED'
   | 'REVERSED'
   | 'RECONCILED'
-  | 'ANOMALY';
+  | 'ANOMALY'
+  | 'TICKET_EMAIL_DISPATCHED'
+  | 'TICKET_REDEEMED'
+  | 'TICKET_REPLAY_BLOCKED'
+  | 'TICKET_REVOKED_SCAN_ATTEMPT';
 
 export interface Merchant {
   merchant_id: string;
@@ -68,6 +72,7 @@ export interface EventRecord {
 
 export interface BuyerPiiVault {
   customer_hash: string;
+  encrypted_full_name?: string | null;
   encrypted_dni: string;
   encrypted_phone: string;
   encrypted_email: string;
@@ -128,6 +133,8 @@ export interface TicketRecord {
   status: TicketStatus;
   issued_at: string;
   used_at: string | null;
+  used_at_utc?: string | null;
+  redeemed_by_gate?: string | null;
 }
 
 export interface AuditLedgerRecord {

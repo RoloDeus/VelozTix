@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { OrderService } from '../services/order.service.js';
 import { InMemoryRedisService } from '../services/redis-simulator.service.js';
+import { TicketEmailService } from '../services/ticket-email.service.js';
 import { createAuthMiddleware } from '../middlewares/auth.middleware.js';
 import { createIdempotencyMiddleware } from '../middlewares/idempotency.middleware.js';
 import { OrderAuthorizationRequestDto } from '../types/openapi.js';
@@ -17,7 +18,8 @@ export function createOrdersRouter(
   orderService: OrderService,
   redis: InMemoryRedisService,
   apiKey: string,
-  bearerToken: string
+  bearerToken: string,
+  ticketEmailService?: TicketEmailService
 ): Router {
   const router = Router();
   const auth = createAuthMiddleware(apiKey, bearerToken);
@@ -140,6 +142,48 @@ export function createOrdersRouter(
         }
 
         res.status(200).json(statusDto);
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // POST /api/v1/orders/:order_id/resend-email
+  router.post(
+    '/:order_id/resend-email',
+    auth,
+    async (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const { order_id } = req.params;
+        if (!order_id || !ORDER_ID_PATTERN.test(order_id)) {
+          res.status(400).json({
+            error_code: 'INVALID_ORDER_ID',
+            message: 'Identificador de orden inválido.',
+          });
+          return;
+        }
+
+        if (!ticketEmailService) {
+          res.status(503).json({
+            error_code: 'EMAIL_SERVICE_UNAVAILABLE',
+            message: 'El servicio de despacho de entradas por correo no está inicializado.',
+          });
+          return;
+        }
+
+        const result = await ticketEmailService.dispatchForOrder(order_id, {
+          trigger: 'MANUAL_RESEND',
+        });
+
+        if (result.success) {
+          res.status(200).json(result.response);
+          return;
+        }
+
+        res.status(result.status).json({
+          error_code: result.errorCode,
+          message: result.message,
+        });
       } catch (err) {
         next(err);
       }

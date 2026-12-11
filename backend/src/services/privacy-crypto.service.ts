@@ -141,6 +141,18 @@ export class PrivacyCryptoService {
     return trimmed;
   }
 
+  maskEmail(rawEmail: string): string {
+    const normalized = rawEmail.trim().toLowerCase();
+    const atIdx = normalized.indexOf('@');
+    if (atIdx <= 0 || atIdx === normalized.length - 1) {
+      return 'us***@dominio.com';
+    }
+    const local = normalized.slice(0, atIdx);
+    const domain = normalized.slice(atIdx + 1);
+    const visibleLocal = local.slice(0, Math.min(2, local.length));
+    return `${visibleLocal}***@${domain}`;
+  }
+
   // ==========================================
   // Ticket JWT (HMAC-SHA256, strictly ZERO PII)
   // ==========================================
@@ -179,7 +191,12 @@ export class PrivacyCryptoService {
       .update(dataToSign)
       .digest('base64url');
 
-    if (!crypto.timingSafeEqual(Buffer.from(signature), Buffer.from(expectedSig))) {
+    const sigBuf = Buffer.from(signature, 'utf8');
+    const expectedBuf = Buffer.from(expectedSig, 'utf8');
+    if (sigBuf.length !== expectedBuf.length) {
+      return { valid: false };
+    }
+    if (!crypto.timingSafeEqual(sigBuf, expectedBuf)) {
       return { valid: false };
     }
 

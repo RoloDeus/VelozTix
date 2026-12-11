@@ -26,7 +26,7 @@ export function securityHeadersMiddleware(
   // Cabeceras defensivas HTTP (OWASP API8 / DAST)
   res.setHeader(
     'Content-Security-Policy',
-    "default-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+    "default-src 'none'; img-src 'self' data: blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
   );
   res.setHeader(
     'Strict-Transport-Security',

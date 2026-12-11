@@ -49,6 +49,8 @@ export interface CreateAppOptions {
     windowMs?: number;
     ordersMax?: number;
     webhooksMax?: number;
+    resendEmailMax?: number;
+    merchantScanMax?: number;
   };
 }
 
@@ -155,6 +157,12 @@ export function createApp(
   const webhooksRateLimitMax =
     options.rateLimitOverride?.webhooksMax ??
     (Number(process.env.RATE_LIMIT_WEBHOOKS_MAX) || 60);
+  const resendEmailRateLimitMax =
+    options.rateLimitOverride?.resendEmailMax ??
+    (Number(process.env.RATE_LIMIT_RESEND_EMAIL_MAX) || 5);
+  const merchantScanRateLimitMax =
+    options.rateLimitOverride?.merchantScanMax ??
+    (Number(process.env.RATE_LIMIT_MERCHANT_SCAN_MAX) || 120);
 
   const authorizeRateLimiter = createIpRateLimiter({
     windowMs: rateLimitWindowMs,
@@ -179,8 +187,24 @@ export function createApp(
     keyPrefix: 'admin_console',
   });
 
+  const resendEmailRateLimiter = createIpRateLimiter({
+    windowMs: rateLimitWindowMs,
+    maxRequests: resendEmailRateLimitMax,
+    disabled: isRateLimitDisabled,
+    keyPrefix: 'orders_resend_email',
+  });
+
+  const merchantScanRateLimiter = createIpRateLimiter({
+    windowMs: rateLimitWindowMs,
+    maxRequests: merchantScanRateLimitMax,
+    disabled: isRateLimitDisabled,
+    keyPrefix: 'merchant_tickets_scan',
+  });
+
   app.post('/api/v1/orders/authorize', authorizeRateLimiter);
+  app.post('/api/v1/orders/:order_id/resend-email', resendEmailRateLimiter);
   app.post('/api/v1/webhooks/pago-movil', webhookRateLimiter);
+  app.post('/api/v1/merchant/tickets/scan', merchantScanRateLimiter);
   app.use('/api/v1/admin', adminRateLimiter);
 
   const buildHealthPayload = () => ({
@@ -218,7 +242,8 @@ export function createApp(
     container.orderService,
     container.redis,
     container.config.apiKey,
-    container.config.bearerToken
+    container.config.bearerToken,
+    container.ticketEmailService
   );
   app.use('/api/v1/orders', ordersRouter);
 
@@ -245,6 +270,8 @@ export function createApp(
       apiKey: container.config.apiKey,
       bearerToken: container.config.bearerToken,
       analyticsService: container.analyticsService,
+      cryptoService: container.cryptoService,
+      clock: container.clock,
     }
   );
   app.use('/api/v1', merchantRouter);

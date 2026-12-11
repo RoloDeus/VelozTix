@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { Router, Request, Response, NextFunction } from 'express';
 import { EventRepository } from '../db/repositories/event.repository.js';
 import { OrderRepository } from '../db/repositories/order.repository.js';
@@ -10,6 +11,8 @@ import { TelemetryRepository } from '../db/repositories/telemetry.repository.js'
 import { IBcvRateService } from '../services/bcv-rate.service.js';
 import { VaultRepository } from '../db/repositories/vault.repository.js';
 import { TicketRepository } from '../db/repositories/ticket.repository.js';
+import { PrivacyCryptoService } from '../services/privacy-crypto.service.js';
+import { IClock } from '../services/clock.js';
 import { createAuthMiddleware } from '../middlewares/auth.middleware.js';
 
 export interface MerchantRouterExtraDeps {
@@ -18,6 +21,18 @@ export interface MerchantRouterExtraDeps {
   apiKey?: string;
   bearerToken?: string;
   analyticsService?: AnalyticsService;
+  cryptoService?: PrivacyCryptoService;
+  clock?: IClock;
+}
+
+function sanitizeGateLabel(raw: unknown): string {
+  if (typeof raw !== 'string') return 'Puerta Principal';
+  const cleaned = raw
+    .replace(/<[^>]*>/g, '')
+    .replace(/[\u0000-\u001F\u007F]/g, '')
+    .trim()
+    .slice(0, 64);
+  return cleaned.length > 0 ? cleaned : 'Puerta Principal';
 }
 
 export function createMerchantRouter(
@@ -97,6 +112,10 @@ export function createMerchantRouter(
           const telemetry = telemetryRepo?.findById(order.session_id);
 
           const ticketCount = tickets.length;
+          const redeemedTicketsCount = tickets.filter(
+            (t) => t.status === 'USED'
+          ).length;
+          const isRedeemed = redeemedTicketsCount > 0;
           const isSettledOrCaptured =
             order.status === 'SETTLED' || order.status === 'CAPTURED';
           const isPendingPayment =
@@ -139,6 +158,8 @@ export function createMerchantRouter(
             payment_reference: order.payment_reference,
             de37_rrn: order.de37_rrn,
             ticket_count: ticketCount,
+            redeemed_tickets_count: redeemedTicketsCount,
+            is_redeemed: isRedeemed,
             active_ticket_qr: activeTicket?.ticket_qr || null,
             profile_tag: telemetry?.profile_tag || 'FAN_DECIDIDO',
             has_pending_issue: hasPendingIssue,
@@ -207,6 +228,9 @@ export function createMerchantRouter(
           if (statusFilter === 'cancelled') {
             return ord.status === 'REVERSED' || ord.status === 'REFUND_PENDING';
           }
+          if (statusFilter === 'redeemed') {
+            return ord.is_redeemed;
+          }
           return true;
         });
 
@@ -225,7 +249,7 @@ export function createMerchantRouter(
         const offset = (safePage - 1) * pageSize;
         const items = filtered.slice(offset, offset + pageSize);
 
-        res.json({
+        res.status(200).json({
           items,
           pagination: {
             page: safePage,
@@ -247,6 +271,245 @@ export function createMerchantRouter(
             veloz_commission_usd: velozCommissionUsd,
             net_payout_usd: netPayoutUsd,
           },
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // POST /api/v1/merchant/tickets/scan - Validación y redención de boletos QR en puerta (Anti-Replay)
+  router.post(
+    '/merchant/tickets/scan',
+    ...merchantOrdersAuth,
+    (req: Request, res: Response, next: NextFunction) => {
+      try {
+        if (!extra?.ticketRepo || !extra?.cryptoService) {
+          res.status(503).json({
+            error_code: 'SCANNER_UNAVAILABLE',
+            message: 'El servicio de validación de boletos en puerta no está inicializado.',
+          });
+          return;
+        }
+
+        const rawToken = req.body?.qr_token;
+        const gateLabel = sanitizeGateLabel(req.body?.gate_label);
+
+        if (
+          typeof rawToken !== 'string' ||
+          rawToken.trim().length === 0 ||
+          rawToken.length > 2048
+        ) {
+          res.status(401).json({
+            error_code: 'INVALID_TICKET_QR',
+            message: 'Token QR ausente, malformado o con firma criptográfica inválida.',
+          });
+          return;
+        }
+
+        const qrToken = rawToken.trim();
+        const verification = extra.cryptoService.verifyTicketJwt(qrToken);
+        const jwtPayload = verification.payload;
+        if (
+          !verification.valid ||
+          !jwtPayload ||
+          typeof jwtPayload.ticket_id !== 'string' ||
+          typeof jwtPayload.event_id !== 'string' ||
+          typeof jwtPayload.nonce !== 'string'
+        ) {
+          res.status(401).json({
+            error_code: 'INVALID_TICKET_QR',
+            message: 'Token QR inválido o manipulado: firma criptográfica rechazada.',
+          });
+          return;
+        }
+
+        const ticket = extra.ticketRepo.findById(jwtPayload.ticket_id);
+        const tokenHash = extra.cryptoService.sha256(qrToken);
+        if (
+          !ticket ||
+          ticket.event_id !== jwtPayload.event_id ||
+          ticket.nonce !== jwtPayload.nonce ||
+          ticket.token_hash !== tokenHash
+        ) {
+          res.status(401).json({
+            error_code: 'INVALID_TICKET_QR',
+            message: 'El código QR no corresponde a un boleto emitido por VelozTix.',
+          });
+          return;
+        }
+
+        const order = orderRepo.findById(ticket.order_id);
+        if (!order) {
+          res.status(401).json({
+            error_code: 'INVALID_TICKET_QR',
+            message: 'No se encontró la orden transaccional asociada al boleto.',
+          });
+          return;
+        }
+
+        const nowIso = extra.clock ? extra.clock.toISOString() : new Date().toISOString();
+
+        // a) Boleto u orden revocados / no liquidados -> 403 TICKET_REVOKED
+        const isOrderEligible =
+          order.status === 'SETTLED' || order.status === 'RECONCILED';
+        if (ticket.status === 'REVOKED' || !isOrderEligible) {
+          const auditTraceId = `aud_scn_rev_${crypto.randomBytes(4).toString('hex')}`;
+          auditRepo.insert({
+            audit_trace_id: auditTraceId,
+            order_id: order.order_id,
+            session_id: order.session_id,
+            customer_hash: order.customer_hash,
+            event_type: 'TICKET_REVOKED_SCAN_ATTEMPT',
+            mti_code: '0100',
+            de11_stan: order.de11_stan,
+            de37_rrn: order.de37_rrn,
+            de39_response_code: '12',
+            metadata_snapshot: JSON.stringify({
+              ticket_id: ticket.ticket_id,
+              ticket_status: ticket.status,
+              order_status: order.status,
+              gate_label: gateLabel,
+              pii_exposed: false,
+            }),
+            created_at_utc: nowIso,
+          });
+
+          res.status(403).json({
+            error_code: 'TICKET_REVOKED',
+            ticket_id: ticket.ticket_id,
+            order_id: order.order_id,
+            status: ticket.status,
+            audit_trace_id: auditTraceId,
+            message:
+              'Boleto revocado o con orden no liquidada. Acceso denegado en puerta.',
+          });
+          return;
+        }
+
+        // b) Boleto ya utilizado -> 409 TICKET_ALREADY_USED + TICKET_REPLAY_BLOCKED
+        if (ticket.status === 'USED') {
+          const firstUsedAt = ticket.used_at_utc || ticket.used_at || nowIso;
+          const firstGate = ticket.redeemed_by_gate || 'Puerta Principal';
+          const auditTraceId = `aud_rpl_${crypto.randomBytes(4).toString('hex')}`;
+          auditRepo.insert({
+            audit_trace_id: auditTraceId,
+            order_id: order.order_id,
+            session_id: order.session_id,
+            customer_hash: order.customer_hash,
+            event_type: 'TICKET_REPLAY_BLOCKED',
+            mti_code: '0100',
+            de11_stan: order.de11_stan,
+            de37_rrn: order.de37_rrn,
+            de39_response_code: '94',
+            metadata_snapshot: JSON.stringify({
+              ticket_id: ticket.ticket_id,
+              first_used_at_utc: firstUsedAt,
+              first_redeemed_by_gate: firstGate,
+              attempted_gate: gateLabel,
+              compliance: 'SUDEBAN_641.10_001-21',
+              pii_exposed: false,
+            }),
+            created_at_utc: nowIso,
+          });
+
+          res.status(409).json({
+            error_code: 'TICKET_ALREADY_USED',
+            ticket_id: ticket.ticket_id,
+            order_id: order.order_id,
+            used_at_utc: firstUsedAt,
+            redeemed_by_gate: firstGate,
+            audit_trace_id: auditTraceId,
+            message:
+              'Entrada ya utilizada previamente. Intento de reingreso bloqueado (anti-replay).',
+          });
+          return;
+        }
+
+        // c) Boleto ACTIVE y orden SETTLED/RECONCILED -> Redención atómica a USED
+        const redeemed = extra.ticketRepo.redeemAtomically(
+          ticket.ticket_id,
+          nowIso,
+          gateLabel
+        );
+        if (!redeemed) {
+          const latestTicket = extra.ticketRepo.findById(ticket.ticket_id);
+          const firstUsedAt =
+            latestTicket?.used_at_utc || latestTicket?.used_at || nowIso;
+          const firstGate = latestTicket?.redeemed_by_gate || 'Puerta Principal';
+          const replayAuditId = `aud_rpl_${crypto.randomBytes(4).toString('hex')}`;
+          auditRepo.insert({
+            audit_trace_id: replayAuditId,
+            order_id: order.order_id,
+            session_id: order.session_id,
+            customer_hash: order.customer_hash,
+            event_type: 'TICKET_REPLAY_BLOCKED',
+            mti_code: '0100',
+            de11_stan: order.de11_stan,
+            de37_rrn: order.de37_rrn,
+            de39_response_code: '94',
+            metadata_snapshot: JSON.stringify({
+              ticket_id: ticket.ticket_id,
+              first_used_at_utc: firstUsedAt,
+              first_redeemed_by_gate: firstGate,
+              attempted_gate: gateLabel,
+              concurrent_race_blocked: true,
+              pii_exposed: false,
+            }),
+            created_at_utc: nowIso,
+          });
+
+          res.status(409).json({
+            error_code: 'TICKET_ALREADY_USED',
+            ticket_id: ticket.ticket_id,
+            order_id: order.order_id,
+            used_at_utc: firstUsedAt,
+            redeemed_by_gate: firstGate,
+            audit_trace_id: replayAuditId,
+            message:
+              'Entrada ya utilizada previamente. Intento de reingreso bloqueado (anti-replay).',
+          });
+          return;
+        }
+
+        const event = eventRepo.findById(ticket.event_id);
+        const vault = extra.vaultRepo?.findByCustomerHash(order.customer_hash);
+        const auditTraceId = `aud_rdm_${crypto.randomBytes(4).toString('hex')}`;
+
+        auditRepo.insert({
+          audit_trace_id: auditTraceId,
+          order_id: order.order_id,
+          session_id: order.session_id,
+          customer_hash: order.customer_hash,
+          event_type: 'TICKET_REDEEMED',
+          mti_code: '0200',
+          de11_stan: order.de11_stan,
+          de37_rrn: order.de37_rrn,
+          de39_response_code: '00',
+          metadata_snapshot: JSON.stringify({
+            ticket_id: ticket.ticket_id,
+            event_id: ticket.event_id,
+            quantity: order.quantity,
+            gate_label: gateLabel,
+            compliance: 'SUDEBAN_641.10_001-21',
+            pii_exposed: false,
+          }),
+          created_at_utc: nowIso,
+        });
+
+        res.status(200).json({
+          status: 'redeemed',
+          verdict: 'ACCESS_GRANTED',
+          ticket_id: ticket.ticket_id,
+          order_id: order.order_id,
+          event_id: ticket.event_id,
+          event_name: event?.event_name || ticket.event_id,
+          quantity: order.quantity,
+          holder_dni_masked: vault?.dni_masked || 'V-**.***.***',
+          holder_phone_masked: vault?.phone_masked || '0414***0000',
+          used_at_utc: nowIso,
+          redeemed_by_gate: gateLabel,
+          audit_trace_id: auditTraceId,
         });
       } catch (err) {
         next(err);

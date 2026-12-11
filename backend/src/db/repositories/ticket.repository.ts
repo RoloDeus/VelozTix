@@ -29,8 +29,8 @@ export class TicketRepository {
     const stmt = this.db.prepare(`
       INSERT INTO TICKETS (
         ticket_id, order_id, event_id, nonce, token_hash,
-        ticket_qr, status, issued_at, used_at
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ticket_qr, status, issued_at, used_at, used_at_utc, redeemed_by_gate
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
 
     stmt.run(
@@ -42,7 +42,9 @@ export class TicketRepository {
       ticket.ticket_qr,
       ticket.status,
       ticket.issued_at,
-      ticket.used_at
+      ticket.used_at,
+      ticket.used_at_utc ?? ticket.used_at ?? null,
+      ticket.redeemed_by_gate ?? null
     );
   }
 
@@ -53,9 +55,27 @@ export class TicketRepository {
   ): void {
     const stmt = this.db.prepare(`
       UPDATE TICKETS
-      SET status = ?, used_at = ?
+      SET status = ?, used_at = ?, used_at_utc = ?
       WHERE ticket_id = ?
     `);
-    stmt.run(status, usedAt, ticketId);
+    stmt.run(status, usedAt, usedAt, ticketId);
+  }
+
+  redeemAtomically(
+    ticketId: string,
+    usedAtUtc: string,
+    redeemedByGate: string
+  ): boolean {
+    const stmt = this.db.prepare(`
+      UPDATE TICKETS
+      SET status = 'USED',
+          used_at = ?,
+          used_at_utc = ?,
+          redeemed_by_gate = ?
+      WHERE ticket_id = ?
+        AND status = 'ACTIVE'
+    `);
+    const result = stmt.run(usedAtUtc, usedAtUtc, redeemedByGate, ticketId);
+    return Number(result.changes) === 1;
   }
 }
