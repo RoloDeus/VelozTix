@@ -17,6 +17,7 @@ export interface WebBehaviorTelemetryDto {
 }
 
 export interface BuyerPiiDto {
+  full_name?: string;
   national_id: string;
   phone_number: string;
   email: string;
@@ -77,6 +78,8 @@ export interface OrderAuthorizationResponseDto {
   iso8583_trace: Iso8583AuthorizationTraceDto;
   qr_dynamic_payload: DynamicQrPayloadDto;
   expires_at: string;
+  inventory_hold_expires_at?: string | null;
+  inventory_hold_ttl_seconds?: number;
 }
 
 export interface FraudRejectionResponseDto {
@@ -101,6 +104,8 @@ export interface OrderStatusResponseDto {
   payment_reference: string | null;
   ticket_qr: string | null;
   updated_at: string;
+  inventory_hold_expires_at?: string | null;
+  inventory_hold_ttl_seconds?: number;
 }
 
 export interface Iso8583SettlementDto {

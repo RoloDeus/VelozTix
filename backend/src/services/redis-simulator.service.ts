@@ -1,10 +1,14 @@
 import { IClock } from './clock.js';
 
 /**
- * TTL unificado de reserva de inventario (5 minutos = 300 segundos).
- * Cumplimiento operativo VelozTix (Equipo 3) - SUDEBAN 641.10 y 001-21.
+ * Esquema de Doble TTL (Two-Tier Reservation Hold) — VelozTix (Equipo 3):
+ * - Nivel 1 (`PAYMENT_TTL_SECONDS = 300` / 5 min): ventana de vigencia de la orden de pago y QR dinámico.
+ * - Nivel 2 (`INVENTORY_HOLD_TTL_SECONDS = 1200` / 20 min): soft-lock de inventario por `(event_id, customer_hash)`
+ *   para que el comprador no pierda sus entradas si la orden de pago vence por red/túnel/demora.
  */
 export const RESERVATION_TTL_SECONDS = 300;
+export const PAYMENT_TTL_SECONDS = RESERVATION_TTL_SECONDS;
+export const INVENTORY_HOLD_TTL_SECONDS = 1200;
 
 export interface StockState {
   totalStock: number;
@@ -18,6 +22,16 @@ export interface ReservationRecord {
   eventId: string;
   quantity: number;
   expiresAtMs: number;
+  customerHash?: string;
+}
+
+export interface InventoryHoldRecord {
+  key: string;
+  eventId: string;
+  customerHash: string;
+  quantity: number;
+  expiresAtMs: number;
+  activeOrderId: string | null;
 }
 
 export interface IdempotencyRecord {
@@ -35,10 +49,15 @@ export type ReservationExpiredListener = (
   quantity: number
 ) => void;
 
+function buildHoldKey(eventId: string, customerHash: string): string {
+  return `hold:${eventId}:${customerHash}`;
+}
+
 export class InMemoryRedisService {
   private clock: IClock;
   private stockMap = new Map<string, StockState>();
   private reservations = new Map<string, ReservationRecord>();
+  private inventoryHolds = new Map<string, InventoryHoldRecord>();
   private idempotencyStore = new Map<string, IdempotencyRecord>();
   private rateWindowStore = new Map<string, number[]>();
   private expirationListeners: ReservationExpiredListener[] = [];
@@ -65,7 +84,7 @@ export class InMemoryRedisService {
   }
 
   // ==========================================
-  // Stock & Reservation Management
+  // Stock & Two-Tier Reservation Hold
   // ==========================================
   initEventStock(eventId: string, totalStock: number, soldStock = 0): void {
     const existing = this.stockMap.get(eventId);
@@ -87,29 +106,109 @@ export class InMemoryRedisService {
     return state ? { ...state } : null;
   }
 
+  getInventoryHold(eventId: string, customerHash: string): InventoryHoldRecord | null {
+    this.sweepExpiredReservations();
+    if (!customerHash) return null;
+    const hold = this.inventoryHolds.get(buildHoldKey(eventId, customerHash));
+    if (!hold || hold.expiresAtMs <= this.clock.nowMs()) {
+      return null;
+    }
+    return { ...hold };
+  }
+
+  getAvailableStockForCustomer(eventId: string, customerHash?: string): number {
+    this.sweepExpiredReservations();
+    const state = this.stockMap.get(eventId);
+    if (!state) return 0;
+    if (!customerHash) return state.availableStock;
+    const hold = this.inventoryHolds.get(buildHoldKey(eventId, customerHash));
+    if (hold && hold.expiresAtMs > this.clock.nowMs()) {
+      return state.availableStock + hold.quantity;
+    }
+    return state.availableStock;
+  }
+
   reserveStock(
     eventId: string,
     orderId: string,
     quantity: number,
-    ttlSeconds = RESERVATION_TTL_SECONDS
+    ttlSeconds = RESERVATION_TTL_SECONDS,
+    customerHash?: string
   ): boolean {
     this.sweepExpiredReservations();
 
     const state = this.stockMap.get(eventId);
-    if (!state || state.availableStock < quantity) {
+    if (!state || quantity <= 0) {
+      return false;
+    }
+
+    const nowMs = this.clock.nowMs();
+    const paymentExpiresAtMs = nowMs + ttlSeconds * 1000;
+
+    if (customerHash) {
+      const holdKey = buildHoldKey(eventId, customerHash);
+      const existingHold = this.inventoryHolds.get(holdKey);
+
+      if (existingHold && existingHold.expiresAtMs > nowMs) {
+        if (quantity > existingHold.quantity) {
+          const extraNeeded = quantity - existingHold.quantity;
+          if (state.availableStock < extraNeeded) {
+            // Rechaza por stock insuficiente sin destruir el soft-lock previo
+            return false;
+          }
+          state.availableStock -= extraNeeded;
+          state.reservedStock += extraNeeded;
+        } else if (quantity < existingHold.quantity) {
+          const toRelease = existingHold.quantity - quantity;
+          state.reservedStock = Math.max(0, state.reservedStock - toRelease);
+          state.availableStock += toRelease;
+        }
+
+        if (existingHold.activeOrderId && existingHold.activeOrderId !== orderId) {
+          this.reservations.delete(existingHold.activeOrderId);
+        }
+
+        // Conserva la ventana original del hold de 1200s y reinicia únicamente el reloj de pago de 300s
+        existingHold.quantity = quantity;
+        existingHold.activeOrderId = orderId;
+
+        this.reservations.set(orderId, {
+          orderId,
+          eventId,
+          quantity,
+          expiresAtMs: paymentExpiresAtMs,
+          customerHash,
+        });
+        return true;
+      }
+    }
+
+    if (state.availableStock < quantity) {
       return false;
     }
 
     state.availableStock -= quantity;
     state.reservedStock += quantity;
 
-    const expiresAtMs = this.clock.nowMs() + ttlSeconds * 1000;
     this.reservations.set(orderId, {
       orderId,
       eventId,
       quantity,
-      expiresAtMs,
+      expiresAtMs: paymentExpiresAtMs,
+      customerHash,
     });
+
+    if (customerHash) {
+      const holdKey = buildHoldKey(eventId, customerHash);
+      this.inventoryHolds.set(holdKey, {
+        key: holdKey,
+        eventId,
+        customerHash,
+        quantity,
+        expiresAtMs: nowMs + INVENTORY_HOLD_TTL_SECONDS * 1000,
+        activeOrderId: orderId,
+      });
+    }
 
     return true;
   }
@@ -129,10 +228,17 @@ export class InMemoryRedisService {
     }
 
     this.reservations.delete(orderId);
+    if (res.customerHash) {
+      const holdKey = buildHoldKey(res.eventId, res.customerHash);
+      const hold = this.inventoryHolds.get(holdKey);
+      if (hold && (hold.activeOrderId === orderId || hold.activeOrderId === null)) {
+        this.inventoryHolds.delete(holdKey);
+      }
+    }
     return true;
   }
 
-  releaseReservation(orderId: string, reason?: string): boolean {
+  releaseReservation(orderId: string, _reason?: string): boolean {
     const res = this.reservations.get(orderId);
     if (!res) {
       return false;
@@ -145,6 +251,13 @@ export class InMemoryRedisService {
     }
 
     this.reservations.delete(orderId);
+    if (res.customerHash) {
+      const holdKey = buildHoldKey(res.eventId, res.customerHash);
+      const hold = this.inventoryHolds.get(holdKey);
+      if (hold && hold.activeOrderId === orderId) {
+        this.inventoryHolds.delete(holdKey);
+      }
+    }
     return true;
   }
 
@@ -162,14 +275,32 @@ export class InMemoryRedisService {
     const now = this.clock.nowMs();
     const expiredOrderIds: string[] = [];
 
+    // 1. Nivel 1 (Payment TTL 300s): si la orden caduca, transfiere retención al soft-lock (si sigue vigente)
     for (const [orderId, res] of this.reservations.entries()) {
       if (res.expiresAtMs <= now) {
         expiredOrderIds.push(orderId);
-        const state = this.stockMap.get(res.eventId);
-        if (state) {
-          state.reservedStock = Math.max(0, state.reservedStock - res.quantity);
-          state.availableStock += res.quantity;
+
+        const hold = res.customerHash
+          ? this.inventoryHolds.get(buildHoldKey(res.eventId, res.customerHash))
+          : undefined;
+        const hasValidHold =
+          hold !== undefined &&
+          hold.expiresAtMs > now &&
+          hold.activeOrderId === orderId;
+
+        if (hasValidHold && hold) {
+          hold.activeOrderId = null;
+        } else {
+          const state = this.stockMap.get(res.eventId);
+          if (state) {
+            state.reservedStock = Math.max(0, state.reservedStock - res.quantity);
+            state.availableStock += res.quantity;
+          }
+          if (hold && hold.activeOrderId === orderId) {
+            this.inventoryHolds.delete(hold.key);
+          }
         }
+
         this.reservations.delete(orderId);
 
         for (const listener of this.expirationListeners) {
@@ -179,6 +310,20 @@ export class InMemoryRedisService {
             // Ignore listener errors during sweep
           }
         }
+      }
+    }
+
+    // 2. Nivel 2 (Inventory Hold TTL 1200s): al vencer 20 min sin pago, libera el cupo al pool público
+    for (const [holdKey, hold] of this.inventoryHolds.entries()) {
+      if (hold.expiresAtMs <= now) {
+        if (hold.activeOrderId === null) {
+          const state = this.stockMap.get(hold.eventId);
+          if (state) {
+            state.reservedStock = Math.max(0, state.reservedStock - hold.quantity);
+            state.availableStock += hold.quantity;
+          }
+        }
+        this.inventoryHolds.delete(holdKey);
       }
     }
 
@@ -239,6 +384,7 @@ export class InMemoryRedisService {
   clearAll(): void {
     this.stockMap.clear();
     this.reservations.clear();
+    this.inventoryHolds.clear();
     this.idempotencyStore.clear();
     this.rateWindowStore.clear();
   }

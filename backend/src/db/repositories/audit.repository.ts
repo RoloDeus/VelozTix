@@ -19,9 +19,10 @@ export class AuditRepository {
     return mapRows<AuditLedgerRecord>(stmt.all(orderId));
   }
 
-  findAll(): AuditLedgerRecord[] {
+  findAll(sort: 'desc' | 'asc' = 'desc'): AuditLedgerRecord[] {
+    const direction = sort === 'asc' ? 'ASC' : 'DESC';
     const stmt = this.db.prepare(
-      'SELECT * FROM AUDIT_LEDGER ORDER BY created_at_utc DESC'
+      `SELECT * FROM AUDIT_LEDGER ORDER BY created_at_utc ${direction}, rowid ${direction}`
     );
     return mapRows<AuditLedgerRecord>(stmt.all());
   }

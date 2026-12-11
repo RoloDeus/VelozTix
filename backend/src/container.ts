@@ -7,6 +7,10 @@ import { BehaviorAiService, IBehaviorAiEngine } from './services/ai-scoring.serv
 import { BcvRateService, IBcvRateService } from './services/bcv-rate.service.js';
 import { IIsoSwitchGateway, Iso8583SwitchSimulator } from './services/iso8583-switch.service.js';
 import { ExternalSettlementMockService } from './services/external-settlement-mock.service.js';
+import {
+  IInstaWebGatewayAdapter,
+  InstaWebAdapterService,
+} from './services/instaweb-adapter.service.js';
 import { MerchantRepository } from './db/repositories/merchant.repository.js';
 import { EventRepository } from './db/repositories/event.repository.js';
 import { VaultRepository } from './db/repositories/vault.repository.js';
@@ -28,6 +32,7 @@ export interface AppContainer {
   cryptoService: PrivacyCryptoService;
   aiEngine: IBehaviorAiEngine;
   bcvRateService: IBcvRateService;
+  instaWebAdapter: IInstaWebGatewayAdapter;
   isoSwitch: IIsoSwitchGateway;
   externalMockService: ExternalSettlementMockService;
   merchantRepo: MerchantRepository;
@@ -52,6 +57,7 @@ export function createContainer(
     startAutoSweep?: boolean;
     aiEngine?: IBehaviorAiEngine;
     bcvRateService?: IBcvRateService;
+    instaWebAdapter?: IInstaWebGatewayAdapter;
     isoSwitch?: IIsoSwitchGateway;
     externalMockService?: ExternalSettlementMockService;
   } = {}
@@ -82,6 +88,12 @@ export function createContainer(
   const isoSwitch = options.isoSwitch ?? new Iso8583SwitchSimulator();
   const externalMockService =
     options.externalMockService ?? new ExternalSettlementMockService();
+  const instaWebAdapter =
+    options.instaWebAdapter ??
+    new InstaWebAdapterService(cryptoService, {
+      isoSwitch,
+      settlementStore: externalMockService,
+    });
 
   const merchantRepo = new MerchantRepository(db);
   const eventRepo = new EventRepository(db);
@@ -97,7 +109,7 @@ export function createContainer(
     redis,
     cryptoService,
     aiEngine,
-    isoSwitch,
+    instaWebAdapter,
     orderRepo,
     eventRepo,
     merchantRepo,
@@ -116,7 +128,7 @@ export function createContainer(
     orderRepo,
     ticketRepo,
     auditRepo,
-    externalMockService
+    instaWebAdapter
   );
 
   const reconciliationService = new ReconciliationService(
@@ -128,7 +140,7 @@ export function createContainer(
     eventRepo,
     redis,
     cryptoService,
-    externalMockService
+    instaWebAdapter
   );
 
   const analyticsService = new AnalyticsService(
@@ -145,6 +157,7 @@ export function createContainer(
     cryptoService,
     aiEngine,
     bcvRateService,
+    instaWebAdapter,
     isoSwitch,
     externalMockService,
     merchantRepo,

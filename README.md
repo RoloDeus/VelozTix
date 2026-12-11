@@ -27,7 +27,7 @@ El ecosistema está integrado por:
 ### 1. Explorar Eventos (Vista Comprador)
 - **Cartelera y Detalle del Evento (`src/views/CatalogView.tsx`):** Catálogo filtrable de eventos con póster, fecha, lugar, precio en USD/Bs, cupos disponibles en tiempo real y resumen transparente con **Tarifa de servicio VelozTix: `4.5% + $0.20` por entrada**.
 - **Paso 1 — Datos del Asistente (`src/views/BuyerCheckoutView.tsx`):** Formulario comercial limpio (Nombre, Cédula, Teléfono, Correo) con protección y enmascaramiento automático de datos personales (`V-**.*45.892`), desglose de tarifa mixta (`4.5% + $0.20` por entrada) y selección de **Pago Móvil Instantáneo (QR Dinámico)**.
-- **Paso 2 — Pantalla de Pago con QR Dinámico (`src/views/PaymentQRView.tsx`):** Reserva temporal estandarizada a **`05:00` minutos (`300` segundos)** con etiqueta obligatoria **`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`**, código QR dinámico central, **botón de copiado rápido en un clic** de todos los datos de Pago Móvil (Banco, Teléfono, RIF y Monto exacto en Bs. con feedback `"¡Copiado!"`), confirmación de cobro vía simulador propio de **InstaPago** y **reintento ágil al expirar** (*"Generar nueva orden ahora"*, conservando el evento y la cantidad seleccionada tras liberar el cupo en estado `REVERSED` sin persistir PII en `localStorage`).
+- **Paso 2 — Pantalla de Pago con QR Dinámico (`src/views/PaymentQRView.tsx`):** Reserva temporal estandarizada a **`05:00` minutos (`300` segundos)** con etiqueta obligatoria **`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]`**, código QR dinámico central, **botón de copiado rápido en un clic** de todos los datos de Pago Móvil (Banco, Teléfono, RIF y Monto exacto en Bs. con feedback `"¡Copiado!"`), confirmación de cobro vía adaptador REST/JSON simulado **InstaWeb de InstaPago** y **reintento ágil al expirar** (*"Generar nueva orden ahora"*, conservando el evento y la cantidad seleccionada tras liberar el cupo en estado `REVERSED` sin persistir PII en `localStorage`).
 - **Paso 3 — Boleto Digital Emitido (`src/views/TicketSuccessView.tsx`):** Ticket digital moderno con bordes troquelados, datos protegidos del titular, **QR de Acceso en Puerta** y descarga real de la entrada en formato `.png`.
 
 ### 2. Portal Organizador (`src/views/OrganizerPortalView.tsx`)
@@ -75,7 +75,8 @@ El backend adopta un diseño limpio, modular e impulsado por inyección de depen
                      │          SERVICIOS TRANSVERSALES        │
                      │  - InMemoryRedisService (Stock/TTL/Idemp│
                      │  - PrivacyCryptoService (AES-256-GCM)   │
-                     │  - IsoSwitchSimulator (MTI 0100/0200)   │
+                     │  - InstaWebAdapterService (REST/JSON)   │
+                     │    └─ Encapsula Iso8583Switch & Reportes│
                      └────────────────────┬────────────────────┘
                                           │
                                           ▼
@@ -98,11 +99,15 @@ El backend adopta un diseño limpio, modular e impulsado por inyección de depen
 
 ### Simulador de Redis en Memoria (`InMemoryRedisService`)
 * **Bloqueo Atómico de Inventario:** Reserva atómica de cupos por evento (`reserveStock`) evitando sobreventas concurrentes (*race conditions*).
-* **TTL Estandarizado de 300 Segundos (`05:00` min):** Expiración automática de órdenes no pagadas a los 5 minutos (`RESERVATION_TTL_SECONDS = 300`) con liberación inmediata de cupo (`REVERSED`) hacia el aforo disponible.
+* **Esquema de Doble TTL (Two-Tier Reservation Hold):**
+  * **Nivel 1 — Payment TTL (`PAYMENT_TTL_SECONDS = 300` / 5 min):** tiempo límite para completar el Pago Móvil y vigencia del QR dinámico; al vencer, la orden pasa a `REVERSED` (`MTI 0400`) en SQLite/ledger.
+  * **Nivel 2 — Soft-Lock de Inventario (`INVENTORY_HOLD_TTL_SECONDS = 1200` / 20 min):** retención por `(event_id, customer_hash)` (máximo **1 soft-lock activo por comprador y evento** como mitigación anti-acaparamiento/DoS) para permitir regenerar la orden ante caídas de red o túnel sin perder entradas frente a terceros. Al vencer los 20 min sin pago, el cupo retorna automáticamente al pool público.
 * **Caché de Idempotencia (24 Horas):** Almacena el hash SHA-256 del cuerpo y la respuesta HTTP para devolver el resultado original en < 15 ms ante reintentos de red.
 
-### Simulador Propio de InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`)
-* **Alcance Académico y Mediación:** VelozTix delega la validación de Pago Móvil a **InstaPago** a través de un **simulador propio** (`Iso8583SwitchSimulator`, `ExternalSettlementMockService` y `POST /api/v1/sandbox/trigger-webhook`) que emula el contrato de mediación comercial (autorización ISO 8583, webhooks firmados con `HMAC-SHA256` y reportes de liquidación) **sin utilizar endpoints privados de la API real de InstaPago**.
+### Adaptador REST/JSON InstaWeb de InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]`)
+* **Frontera Comercial Encapsulada (`InstaWebAdapterService`):** `OrderService`, `WebhookService` y `ReconciliationService` se comunican únicamente con la interfaz REST/JSON `InstaWebAdapterService` (`backend/src/services/instaweb-adapter.service.ts`), que expone `registerMobilePaymentIntent(...)`, `validateWebhookNotification(...)` y `fetchSettlementReport(...)`. Los simuladores de mensajería interbancaria (`Iso8583SwitchSimulator`) y liquidación (`ExternalSettlementMockService`) quedan **estrictamente encapsulados dentro** del adaptador, emulando el ruteo interno de InstaPago detrás de su API HTTPS/JSON sin usar endpoints privados reales.
+* **Esquema Real de Integración Proyectado (Producción):** En entorno productivo, VelozTix se integrará con el servicio comercial **InstaWeb de InstaPago** (módulo **Validador de Pago M** para validar pagos móviles interbancarios y eventual **Botón de Pago delegador**), invocando exclusivamente los métodos oficiales provistos por el proveedor al comercio afiliado (sin ahondar ni depender de métodos privados internos).
+* **Seguridad de Transporte e Integridad:** De la frontera comercial de **InstaWeb de InstaPago** en adelante, todas las conexiones cursan obligatoriamente vía **HTTPS sobre TLS 1.2/1.3** con cifrado autenticado (`ECDHE` + `AES-256-GCM`), **HSTS** (`Strict-Transport-Security`) y firmas de integridad **`HMAC-SHA256`** verificadas en tiempo constante (`crypto.timingSafeEqual`).
 
 ---
 
@@ -112,7 +117,7 @@ En cumplimiento de las directivas de seguridad bancaria y comercio electrónico 
 
 ### 1. Cero Secretos Criptográficos en el Front-End
 * Se eliminó cualquier referencia a `WEBHOOK_SECRET` o cálculo de firmas `HMAC-SHA256` en el código cliente (`src/`).
-* **Endpoint de Desarrollo Sandbox (`POST /api/v1/sandbox/trigger-webhook` — `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`):** Para simular la confirmación del pago en la interfaz, el navegador invoca este endpoint pasando `{ order_id, event_type }`. El servidor backend es quien lee de forma segura el secreto privado de entorno, ensambla el payload ISO 8583 de InstaPago, calcula la firma digital `X-Signature` e invoca la lógica de captura interna.
+* **Endpoint de Desarrollo Sandbox (`POST /api/v1/sandbox/trigger-webhook` — `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]`):** Para simular la confirmación del pago en la interfaz, el navegador invoca este endpoint pasando `{ order_id, event_type }`. El servidor backend es quien lee de forma segura el secreto privado de entorno, ensambla el payload REST/JSON con traza de InstaWeb, calcula la firma digital `X-Signature` e invoca la lógica de captura interna.
 
 ### 2. Prevención de Manipulación de Precios (Anti-Price Tampering)
 * En `POST /api/v1/orders/authorize`, aunque el cliente envíe `unit_price_bs` para satisfacer el esquema OpenAPI, el backend valida estrictamente contra la tabla `EVENTS` en SQLite.
@@ -129,12 +134,12 @@ En cumplimiento de las directivas de seguridad bancaria y comercio electrónico 
 
 | Endpoint | Método | Descripción y Reglas de Negocio |
 | :--- | :---: | :--- |
-| `/api/v1/orders/authorize` | `POST` | Valida telemetría (< 80 ms), bloquea bots (`REJECT_BOT` 403), reserva stock con TTL estandarizado de **300s (05:00 min)**, genera traza ISO 8583 MTI 0100/0110 vía simulador propio de InstaPago y emite QR dinámico firmado. Requiere header `Idempotency-Key`. |
+| `/api/v1/orders/authorize` | `POST` | Valida telemetría (< 80 ms), bloquea bots (`REJECT_BOT` 403), reserva stock con TTL estandarizado de **300s (05:00 min)**, registra la intención de cobro en `InstaWebAdapterService` (conservando trazabilidad ISO 8583 en BD) y emite QR dinámico firmado. Requiere header `Idempotency-Key`. |
 | `/api/v1/orders/{order_id}/status` | `GET` | Consulta estado en tiempo real. Retorna `ticket_qr` como `null` en `AUTHORIZED`, y entrega el JWT firmado cuando el estado es `SETTLED` o `RECONCILED`. |
-| `/api/v1/webhooks/pago-movil` | `POST` | Webhook simulado de InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`). Valida firma `X-Signature` HMAC-SHA256 sobre `req.rawBody` (401 si falla) e idempotencia (< 15 ms). Procesa `payment.captured` (MTI 0200) o `payment.failed` (MTI 0400). |
-| `/api/v1/settlements/reconcile` | `POST` | Motor de conciliación contable de 3 vías contra el reporte simulado de liquidación de InstaPago. |
+| `/api/v1/webhooks/pago-movil` | `POST` | Webhook REST/JSON simulado de InstaWeb (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]`). Valida firma `X-Signature` HMAC-SHA256 sobre `req.rawBody` (401 si falla) e idempotencia (< 15 ms). Procesa `payment.captured` (MTI 0200) o `payment.failed` (MTI 0400). |
+| `/api/v1/settlements/reconcile` | `POST` | Motor de conciliación contable de 3 vías contra el reporte simulado de liquidación consultado vía `InstaWebAdapterService.fetchSettlementReport(...)`. |
 | `/api/v1/sandbox/trigger-webhook` | `POST` | Disparador de pruebas seguro del lado del servidor que emula confirmaciones sin filtrar secretos ni llamar endpoints privados reales de InstaPago. |
-| `/settlements/report` | `GET` | Simulador propio del reporte de liquidación de InstaPago (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`). |
+| `/settlements/report` | `GET` | Reporte simulado de liquidación provisto por el adaptador InstaWeb (`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]`). |
 
 ### Lógica del Motor de Conciliación (Worker de 3 Vías)
 * **Caso A (Matched):** Orden en `SETTLED` que coincide por `order_id`, `payment_reference` o `de37_rrn` con el mismo monto en el reporte simulado de InstaPago. Pasa a estado **`RECONCILED`**.
@@ -145,9 +150,9 @@ En cumplimiento de las directivas de seguridad bancaria y comercio electrónico 
 
 ---
 
-## 5. Matriz de Certificación Técnica (TC-01 a TC-10)
+## 5. Matriz de Certificación Técnica (TC-01 a TC-11)
 
-Ubicada en `backend/tests/certification.test.ts`, valida los 10 casos de prueba esenciales:
+Ubicada en `backend/tests/certification.test.ts`, valida los 11 casos de certificación (más soft-lock de inventario de 20 minutos):
 
 * **TC-01:** Autorización exitosa con telemetría orgánica (HTTP 201, bloqueo atómico en caché, estado `AUTHORIZED`).
 * **TC-02:** Captura exitosa por webhook con firma `X-Signature` válida (HTTP 200, estado `SETTLED`, boleto JWT sin PII).
@@ -155,10 +160,11 @@ Ubicada en `backend/tests/certification.test.ts`, valida los 10 casos de prueba 
 * **TC-04:** Rechazo de webhook por firma HMAC corrupta o ausente (HTTP 401 Unauthorized `INVALID_SIGNATURE`).
 * **TC-05:** Idempotencia ante webhook duplicado con misma `Idempotency-Key` (HTTP 200 `already_processed` en < 15 ms).
 * **TC-06:** Reverso automático ante expiración de los 300s de TTL (Orden pasa a `REVERSED` y libera el stock).
-* **TC-07:** Reverso por rechazo en `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]` `payment.failed` (HTTP 200 `reversed`, libera stock).
+* **TC-07:** Reverso por rechazo en `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]` `payment.failed` (HTTP 200 `reversed`, libera stock).
 * **TC-08:** Webhook tardío o monto discrepante (HTTP 200 `acknowledge_with_internal_alert`, auditoría de anomalía).
 * **TC-09:** Conciliación Caso B / Auto-reparación (Emite boletos si hay cupo ante caída del webhook).
-* **TC-10:** Conciliación Caso C / Discrepancia crítica (Revocación inmediata a `REVOKED` sin cobro en `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`).
+* **TC-10:** Conciliación Caso C / Discrepancia crítica (Revocación inmediata a `REVOKED` sin cobro en `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]`).
+* **TC-11:** Hardening estricto de `full_name` por lista blanca (HTTP 400 `INVALID_FULL_NAME` ante XSS, SQLi, caracteres de control, Formula/CSV Injection, longitud fuera de 3–80 o menos de 2 palabras, con cero impacto en inventario, `ORDERS` y `BUYERS_PII_VAULT`).
 
 ---
 
@@ -229,23 +235,33 @@ npm run backend:seed
 
 ### 3. Ejecutar los Servidores en Modo Desarrollo
 
-#### Opción A: Orquestador Completo (Frontend + Backend Simultáneos)
-Inicia el backend en el puerto `8000` y el frontend en el puerto `5173`:
+#### Opción A: Orquestador Completo (IA + Backend + Frontend Público + Consola Admin)
+Inicia simultáneamente el Motor IA (`8001`), Backend (`8000`), Frontend Comprador (`5173`) y la Consola de Administrador aislada (`5174`, imprimiendo el `X-Admin-Token` efímero de sesión en consola):
 ```bash
 npm run dev:all
 ```
 
 #### Opción B: Ejecución en Terminales Separadas
 ```bash
-# Terminal 1: Backend Merchant API (http://localhost:8000)
+# Terminal 1: Backend Merchant & Admin API (http://localhost:8000)
 npm run dev:backend
 
-# Terminal 2: Frontend Vite React (http://localhost:5173)
+# Terminal 2: Frontend Público Comprador / Organizador (http://localhost:5173)
 npm run dev
+
+# Terminal 3: Consola de Administrador RegTech Aislada (http://localhost:5174)
+npm run dev:admin
+```
+
+#### Compilación de Producción (Triple Build)
+```bash
+npm run build         # Front-End principal (dist/)
+npm run build:admin   # Consola de Administrador 5174 (dist-admin/)
+npm run backend:build # Backend Merchant & Admin API (backend/dist/)
 ```
 
 ### 4. Ejecutar la Suite de Pruebas Automatizadas y Seguridad (DAST)
-Ejecuta la suite completa de 29 pruebas (incluyendo los 10 casos de certificación técnica TC-01 a TC-10 y las pruebas de seguridad financiera Zero-Trust), además de la suite DAST HTTP:
+Ejecuta las **41 pruebas automatizadas** de backend (`backend.spec.ts`, certificación `TC-01` a `TC-11`, E2E MVP, Admin/HITL/RegTech y cumplimiento Sesión 4 `s4_compliance.test.ts`), además de los **8 checks DAST HTTP** (`DAST-01` a `DAST-08`) — **49 pruebas automatizadas en total**:
 ```bash
 npm run test:backend
 npm run test:security
@@ -257,10 +273,10 @@ npm run test:security
 
 El repositorio integra un pipeline CI/CD DevSecOps completo en [`.github/workflows/devsecops.yml`](.github/workflows/devsecops.yml) con 5 controles automatizados:
 1. **Secret Scanning:** Gitleaks CLI sobre todo el historial Git (`.gitleaks.toml`).
-2. **Build & Tests:** Compilación TypeScript/Vite en Node.js 22 (`node:sqlite`), 29 pruebas backend y suite Python IA.
+2. **Build & Tests:** Compilación TypeScript/Vite en Node.js 22 (`node:sqlite`), 41 pruebas backend (`TC-01` a `TC-11`, RBAC Admin, RegTech, InstaWeb y E2E) y suite Python IA.
 3. **SAST:** Semgrep CLI (`p/owasp-top-ten`, `p/typescript`, `p/python`, `p/secrets`).
 4. **SCA:** Trivy FS + `npm audit` + `pip-audit`.
-5. **DAST:** Suite automatizada `npm run test:security` + OWASP ZAP Baseline Scan contra el servidor vivo en `0.0.0.0:8000`.
+5. **DAST:** Suite automatizada `npm run test:security` (`DAST-01` a `DAST-08`) + OWASP ZAP Baseline Scan contra el servidor vivo en `0.0.0.0:8000`.
 
 Consulta la documentación detallada, controles de hardening y registro de hallazgos en [`docs/SECURITY_DEVSECOPS.md`](docs/SECURITY_DEVSECOPS.md).
 
@@ -284,14 +300,18 @@ VelozTix/
 │   │   ├── db/                     # Conexión SQLite, esquemas y seed inicial
 │   │   ├── middlewares/            # Idempotencia (< 15 ms), firma HMAC y auth
 │   │   ├── routes/                 # Endpoints REST (orders, webhooks, merchant, sandbox)
-│   │   ├── services/               # Lógica de órdenes, webhook, reconciliación y cripto
+│   │   ├── services/               # Órdenes, webhook, reconciliación, cripto e InstaWebAdapterService
 │   │   ├── types/                  # Tipado estricto OpenAPI 3.0 e ISO 8583
 │   │   ├── app.ts                  # Configuración de Express y captura de rawBody Buffer
 │   │   ├── container.ts            # Contenedor de Inyección de Dependencias
 │   │   └── server.ts               # Punto de entrada del servidor HTTP
 │   └── tests/
-│       ├── certification.test.ts   # Suite de certificación técnica TC-01 a TC-10
-│       └── backend.spec.ts         # Pruebas integrales de endpoints y seguridad
+│       ├── certification.test.ts   # Suite de certificación técnica TC-01 a TC-11
+│       ├── backend.spec.ts         # Pruebas integrales de endpoints y seguridad
+│       ├── e2e_mvp.test.ts         # Ciclo E2E completo y controles AppSec
+│       ├── admin.test.ts           # Portal Admin, HITL y RegTech (/api/v1/admin/*)
+│       ├── s4_compliance.test.ts   # Cumplimiento Sesión 4 (RBAC, CORS :5174, RegTech, InstaWeb, E2E)
+│       └── security.dast.test.ts   # Suite dinámica HTTP DAST-01 a DAST-08
 ├── src/                            # Aplicación Front-End React + TypeScript
 │   ├── components/                 # Componentes UI en modo oscuro (Navbar, Modal, QR)
 │   ├── hooks/                      # useBehavioralTelemetry (recolección silenciosa)

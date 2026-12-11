@@ -3,11 +3,12 @@ import { createDatabaseConnection } from './db/connection.js';
 import { runSeed } from './db/seed.js';
 import { createContainer } from './container.js';
 import { createApp } from './app.js';
+import { INSTAWEB_SANDBOX_LABEL } from './services/instaweb-adapter.service.js';
 
 async function bootstrap() {
   console.log('----------------------------------------------------');
   console.log(' VelozTix Core - Backend Merchant & Mediator API (Equipo 3)');
-  console.log(' Gateway: [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]');
+  console.log(` Gateway: ${INSTAWEB_SANDBOX_LABEL}`);
   console.log('----------------------------------------------------');
   console.log(`[Database] Connecting SQLite database at: ${config.dbPath}`);
 

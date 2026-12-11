@@ -10,6 +10,7 @@ lerna-debug.log*
 # Dependencies & Build Artifacts
 node_modules
 dist
+dist-admin
 dist-ssr
 *.local
 *.tsbuildinfo
@@ -57,3 +58,6 @@ ml/__pycache__/
 ml/.mplconfig/
 ml/.venv/
 *.pyc
+
+# Local AI agent skills
+.agents/skills/

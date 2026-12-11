@@ -3,8 +3,8 @@
 **Equipo:** Equipo 3 — Cátedra de Desarrollo de Software Fintech (UCAB)  
 **Integrantes:** Rolando Rodrigo Varela · Jesús Acosta · Leonel Rojas  
 **Marco Regulatorio:** SUDEBAN Res. 641.10 / Res. 001-21 · PCI-DSS v4.0 (Alcance Delegador, cero captura de PAN)  
-**Pasarela Simulada:** `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`  
-**TTL de Reserva de Inventario:** `300 segundos` (5 minutos unificado en backend, caché Redis in-memory y frontend)
+**Pasarela Simulada:** `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]`  
+**Esquema de Doble TTL de Inventario:** Nivel 1 Pago/QR `300 segundos` (5 min) + Nivel 2 Soft-Lock por comprador `(event_id, customer_hash)` `1200 segundos` (20 min, límite estricto de 1 soft-lock activo por comprador/evento como mitigación anti-DoS y anti-acaparamiento)
 
 ---
 
@@ -53,12 +53,17 @@ flowchart LR
 ### 2.2. Higiene de Secretos y Gestión de Llaves (`.env.example`, `.gitignore`, `.gitleaks.toml`)
 * Variables criptográficas documentadas explícitamente sin secretos reales en `.env.example` y `backend/.env.example`:
   * `PII_VAULT_MASTER_KEY` (AES-256-GCM para `BUYERS_PII_VAULT`)
-  * `WEBHOOK_HMAC_SECRET` (Firma HMAC-SHA256 para `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`)
+  * `WEBHOOK_HMAC_SECRET` (Firma HMAC-SHA256 para `[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]`)
   * `JWT_TICKET_SECRET` (Firma HS256 de boletos QR sin PII)
   * `PII_HASH_SALT` (Seudonimización irreversible `customer_hash`)
 * En `NODE_ENV=production`, `backend/src/config/env.ts` exige todas las variables definidas en entorno; los fallbacks de sandbox aplican únicamente fuera de producción.
 * `.gitignore` excluye `.env`, `.env.*` (excepto `.env.example`), bases SQLite temporales (`*.sqlite*`, `backend/data/`), reportes de escaneo (`dast-reports/`, `*-report.json`) y cachés.
 * `.gitleaks.toml` extiende las reglas por defecto permitiendo exclusivamente fixtures sintéticos de prueba en `backend/tests/`, `backend/scripts/kpi_benchmark.ts`, plantillas `.env.example`, `openapi.yaml` y artefactos del dataset sintético.
+
+### 2.3. Frontera de Integración Real con InstaWeb de InstaPago
+* **Contrato Comercial REST/JSON:** `InstaWebAdapterService` (`backend/src/services/instaweb-adapter.service.ts`) desacopla la capa de negocio (`OrderService`, `WebhookService`, `ReconciliationService`) de los simuladores internos (`Iso8583SwitchSimulator`, `ExternalSettlementMockService`).
+* **Esquema Productivo Proyectado:** Uso del producto comercial **InstaWeb de InstaPago** (módulo **Validador de Pago M** para validar pagos móviles interbancarios y eventual **Botón de Pago delegador**), invocando exclusivamente los métodos oficiales provistos por el proveedor al comercio afiliado, sin exponer ni depender de métodos privados internos.
+* **Cifrado en Tránsito e Integridad:** Toda conexión desde la frontera comercial de VelozTix hacia InstaWeb (y sus webhooks de retorno) cursa sobre **HTTPS con TLS 1.2/1.3**, suites de cifrado autenticado (**`ECDHE` + `AES-256-GCM`**), cabecera **HSTS** (`Strict-Transport-Security: max-age=63072000; includeSubDomains; preload`) y firmas criptográficas **`HMAC-SHA256`** verificadas en tiempo constante (`crypto.timingSafeEqual`).
 
 ---
 
@@ -107,6 +112,6 @@ docker run --rm --network host -v "${PWD}/dast-reports:/zap/wrk/:rw" ghcr.io/zap
 | **F-03** | **ALTA** | `error.middleware.ts` exponía `err.stack` en `details` cuando `NODE_ENV === 'development'`, y `express.json()` emitía respuestas HTML/stack ante JSON malformado. | Eliminado todo retorno de `err.stack`; manejo explícito de `SyntaxError`/`entity.parse.failed` (`400 INVALID_JSON`), `413` y `500` genérico sin detalles internos. | **Remediado** |
 | **F-04** | **MEDIA** | Ausencia de cabeceras defensivas en Express (`X-Powered-By` activo, sin `CSP`, `HSTS`, `X-Frame-Options`, `nosniff`, `Referrer-Policy`, `Cache-Control`) y CORS abierto (`cors()`). | Desactivado `x-powered-by`, aplicadas todas las cabeceras HTTP defensivas, CORS restringido por `CORS_ORIGINS` y manejador JSON 404 limpio. | **Remediado** |
 | **F-05** | **MEDIA** | En `ai_service/app.py`, `CORSMiddleware` tenía el typo `allow_Methods=["*"]` y `allow_origins=["*"]` sin cabeceras de seguridad. | Corregido a `allow_methods=["GET", "POST", "OPTIONS"]`, orígenes acotados vía `CORS_ORIGINS` y middleware de cabeceras defensivas en FastAPI. | **Remediado** |
-| **F-06** | **BAJA / HIGIENE** | `test_webhook.js` contenía un fallback hardcodeado y hacía `console.log` del secreto; referencias normativas desactualizadas (`Equipo A`, `SUDEBAN 12441/12221`, pasarela sin etiqueta sandbox). | Redactado secreto en logs de `test_webhook.js`, unificadas variables en `.env.example`, actualizado todo el repo a **Equipo 3**, **SUDEBAN Res. 641.10 / Res. 001-21** y **`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]`**. | **Remediado** |
+| **F-06** | **BAJA / HIGIENE** | `test_webhook.js` contenía un fallback hardcodeado y hacía `console.log` del secreto; referencias normativas desactualizadas (`Equipo A`, `SUDEBAN 12441/12221`, pasarela sin etiqueta sandbox). | Redactado secreto en logs de `test_webhook.js`, unificadas variables en `.env.example`, actualizado todo el repo a **Equipo 3**, **SUDEBAN Res. 641.10 / Res. 001-21** y **`[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]`**. | **Remediado** |
 | **F-07** | **INFORMATIVA (Residual Dev-Only)** | `npm audit` en raíz reporta `esbuild <=0.24.2` / `vite <=6.4.3` (1 moderada, 1 alta, **solo en servidor de desarrollo Vite**; **0 vulnerabilidades en producción** con `--omit=dev`). | Riesgo aceptado en entorno académico para evitar ruptura de compatibilidad con React 18 / Tailwind 3 (`vite@8`). Mitigado vinculando el dev server únicamente en localhost y `build.sourcemap: false`. | **Documentado / Aceptado** |
 | **F-08** | **ALTA (SAST + Secret Scan)** | Semgrep (`gcm-no-tag-length`) detectó que `crypto.createDecipheriv('aes-256-gcm', ...)` en `privacy-crypto.service.ts` no fijaba explícitamente `authTagLength: 16`; Gitleaks reportó 4 fixtures históricos en el historial Git. | Añadido `{ authTagLength: 16 }` y validación estricta `tag.length !== 16` en `encryptGcm`/`decryptGcm` (`privacy-crypto.service.ts`); acotados los 4 fingerprints históricos ya remediados en HEAD mediante `.gitleaksignore` y sustituidas las llaves dummy de CI por ceros de baja entropía. | **Remediado** |

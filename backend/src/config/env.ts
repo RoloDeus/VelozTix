@@ -22,6 +22,7 @@ export interface AppConfig {
   aiServiceUrl?: string;
   aiTimeoutMs?: number;
   aiInternalToken?: string;
+  adminInternalToken?: string;
   corsOrigins?: string[];
 }
 
@@ -60,6 +61,8 @@ const rawMasterKey = resolveSecret(
 const defaultCorsOrigins = [
   'http://localhost:5173',
   'http://127.0.0.1:5173',
+  'http://localhost:5174',
+  'http://127.0.0.1:5174',
   'http://localhost:4173',
   'http://127.0.0.1:4173',
   'http://localhost:8000',
@@ -83,6 +86,15 @@ function resolveAiInternalToken(): string {
   const envToken = process.env.AI_INTERNAL_TOKEN?.trim();
   if (nodeEnv === 'production' && !envToken) {
     throw new Error('AI_INTERNAL_TOKEN is required in production (fail-closed).');
+  }
+  return envToken || crypto.randomBytes(24).toString('hex');
+}
+
+// Fail-closed si NODE_ENV=production no define ADMIN_INTERNAL_TOKEN; token efímero en dev/test
+function resolveAdminInternalToken(): string {
+  const envToken = process.env.ADMIN_INTERNAL_TOKEN?.trim();
+  if (nodeEnv === 'production' && !envToken) {
+    throw new Error('ADMIN_INTERNAL_TOKEN is required in production (fail-closed).');
   }
   return envToken || crypto.randomBytes(24).toString('hex');
 }
@@ -118,5 +130,6 @@ export const config: AppConfig = {
   aiServiceUrl: process.env.AI_SERVICE_URL || 'http://127.0.0.1:8001',
   aiTimeoutMs: Number(process.env.AI_TIMEOUT_MS) || 60,
   aiInternalToken: resolveAiInternalToken(),
+  adminInternalToken: resolveAdminInternalToken(),
   corsOrigins,
 };

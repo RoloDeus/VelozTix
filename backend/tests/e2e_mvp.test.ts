@@ -12,7 +12,7 @@ import { AppConfig } from '../src/config/env.js';
 /**
  * Validación Automatizada E2E del MVP de VelozTix (Equipo 3 — Sesión 3)
  * Cumplimiento: SUDEBAN 641.10 y 001-21 · PCI-DSS v4.0 (Alcance Delegador)
- * Proveedor Simulado: [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]
+ * Proveedor Simulado: [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]
  */
 describe('VelozTix MVP — Validación E2E Completa (Sesión 3)', () => {
   let db: DatabaseSync;
@@ -169,7 +169,7 @@ describe('VelozTix MVP — Validación E2E Completa (Sesión 3)', () => {
     assert.strictEqual(stockAfterAuth?.reservedStock, 2);
 
     // =========================================================================
-    // PASO 3: Confirmación vía Webhook Firmado [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]
+    // PASO 3: Confirmación vía Webhook Firmado [SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]
     // -> HTTP 200 captured + Emisión de Boleto QR JWT con Cero PII
     // =========================================================================
     const sandboxCaptureRes = await request(app)
@@ -183,7 +183,7 @@ describe('VelozTix MVP — Validación E2E Completa (Sesión 3)', () => {
     assert.strictEqual(sandboxCaptureRes.status, 200);
     assert.strictEqual(
       sandboxCaptureRes.headers['x-sandbox-provider'],
-      '[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO]'
+      '[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]'
     );
     assert.strictEqual(sandboxCaptureRes.body.status, 'captured');
     assert.strictEqual(sandboxCaptureRes.body.order_id, paidOrderId);
@@ -257,7 +257,8 @@ describe('VelozTix MVP — Validación E2E Completa (Sesión 3)', () => {
     assert.strictEqual(stockWhileReserved?.reservedStock, 3);
     assert.strictEqual(stockWhileReserved?.soldStock, 2);
 
-    // Avanzar reloj 301 segundos (> 300s TTL) para disparar expiración y reverso automático
+    // Avanzar reloj 301 segundos (> 300s Nivel 1 Payment TTL) para disparar expiración y reverso automático
+    // El cupo permanece apartado en Nivel 2 (Soft-Lock 1200s) hasta completar los 20 min
     clock.advanceSeconds(301);
 
     const expiredStatusRes = await request(app)
@@ -266,8 +267,10 @@ describe('VelozTix MVP — Validación E2E Completa (Sesión 3)', () => {
 
     assert.strictEqual(expiredStatusRes.status, 200);
     assert.strictEqual(expiredStatusRes.body.status, 'REVERSED');
+    assert.ok(expiredStatusRes.body.inventory_hold_ttl_seconds > 0);
 
-    // Verificar vía GET /api/v1/events que los 3 cupos se restituyeron atómicamente
+    // Avanzar 900s adicionales (> 1200s Nivel 2 Soft-Lock TTL) y verificar vía GET /api/v1/events la restitución
+    clock.advanceSeconds(900);
     const eventsRes = await request(app).get('/api/v1/events');
     assert.strictEqual(eventsRes.status, 200);
     const cyberEvent = eventsRes.body.find((e: any) => e.event_id === eventId);

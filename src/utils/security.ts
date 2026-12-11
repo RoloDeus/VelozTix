@@ -249,9 +249,112 @@ export function sanitizeTextInput(raw: string, maxLength = 120): string {
 }
 
 /**
- * 1. NOMBRE Y APELLIDO — Solo letras (incluyendo tildes, ñ, ü) y espacios.
- * Bloquea cualquier número (`0-9`) o carácter especial (`@#$%^&*()_+=...`).
+ * 1. NOMBRE Y APELLIDO — Lista blanca estricta (Observación 2 - Entrega 4).
+ * Solo letras latinas, acentos españoles (ÁÉÍÓÚáéíóúÑñÜü) y espacios simples entre palabras (mínimo 2 palabras, 3-80 chars).
  */
+export const PERSON_NAME_MIN_LENGTH = 3;
+export const PERSON_NAME_MAX_LENGTH = 80;
+export const PERSON_NAME_WHITELIST_REGEX =
+  /^[A-Za-zÁÉÍÓÚáéíóúÑñÜü]+(?: [A-Za-zÁÉÍÓÚáéíóúÑñÜü]+)+$/;
+
+// eslint-disable-next-line no-control-regex
+const PERSON_NAME_CONTROL_REGEX = /[\u0000-\u001F\u007F]/;
+const PERSON_NAME_FORMULA_REGEX = /^\s*[=+\-@]/;
+const PERSON_NAME_HTML_XSS_REGEX =
+  /[<>]|javascript\s*:|vbscript\s*:|data\s*:|on[a-z]+\s*=/i;
+const PERSON_NAME_SQL_REGEX = /['";]|--|\/\*|\*\/|\bOR\s+1\s*=\s*1\b/i;
+
+export interface PersonNameValidationResult {
+  valid: boolean;
+  normalized: string;
+  hasDangerousPattern: boolean;
+  errorMessage: string | null;
+}
+
+export function validatePersonNameStrict(raw: string): PersonNameValidationResult {
+  if (PERSON_NAME_CONTROL_REGEX.test(raw)) {
+    return {
+      valid: false,
+      normalized: '',
+      hasDangerousPattern: true,
+      errorMessage:
+        'El nombre no puede contener caracteres de control ni saltos de línea.',
+    };
+  }
+
+  if (PERSON_NAME_FORMULA_REGEX.test(raw)) {
+    return {
+      valid: false,
+      normalized: '',
+      hasDangerousPattern: true,
+      errorMessage:
+        'El nombre no puede iniciar con símbolos de fórmula (=, +, -, @). Ingresa solo letras.',
+    };
+  }
+
+  if (PERSON_NAME_HTML_XSS_REGEX.test(raw)) {
+    return {
+      valid: false,
+      normalized: '',
+      hasDangerousPattern: true,
+      errorMessage:
+        'No se permiten etiquetas HTML ni código en el campo Nombre y apellido.',
+    };
+  }
+
+  if (PERSON_NAME_SQL_REGEX.test(raw)) {
+    return {
+      valid: false,
+      normalized: '',
+      hasDangerousPattern: true,
+      errorMessage:
+        'No se permiten comillas ni símbolos especiales en el campo Nombre y apellido.',
+    };
+  }
+
+  const normalized = raw.trim().replace(/ {2,}/g, ' ');
+
+  if (/[^A-Za-zÁÉÍÓÚáéíóúÑñÜü ]/.test(normalized)) {
+    return {
+      valid: false,
+      normalized,
+      hasDangerousPattern: true,
+      errorMessage:
+        'Ingresa nombre y apellido usando únicamente letras latinas y espacios (sin números ni símbolos).',
+    };
+  }
+
+  if (
+    normalized.length < PERSON_NAME_MIN_LENGTH ||
+    normalized.length > PERSON_NAME_MAX_LENGTH
+  ) {
+    return {
+      valid: false,
+      normalized,
+      hasDangerousPattern: false,
+      errorMessage:
+        'El nombre y apellido debe tener entre 3 y 80 caracteres.',
+    };
+  }
+
+  if (!PERSON_NAME_WHITELIST_REGEX.test(normalized)) {
+    return {
+      valid: false,
+      normalized,
+      hasDangerousPattern: false,
+      errorMessage:
+        'Ingresa al menos tu nombre y apellido (mínimo dos palabras, solo letras).',
+    };
+  }
+
+  return {
+    valid: true,
+    normalized,
+    hasDangerousPattern: false,
+    errorMessage: null,
+  };
+}
+
 export function sanitizePersonNameInput(raw: string, maxLength = 80): string {
   return raw
     .replace(/[^a-zA-ZáéíóúÁÉÍÓÚñÑüÜ\s]/g, '')
@@ -261,15 +364,10 @@ export function sanitizePersonNameInput(raw: string, maxLength = 80): string {
 }
 
 /**
- * Valida que el nombre completo tenga al menos Nombre y Apellido (mínimo 2 palabras de >=2 letras)
- * compuestos exclusivamente por letras.
+ * Valida que el nombre completo cumpla estrictamente la lista blanca (3 a 80 caracteres, mínimo 2 palabras).
  */
 export function isValidPersonName(name: string): boolean {
-  const trimmed = name.trim();
-  if (trimmed.length < 5 || trimmed.length > 80) return false;
-  return /^[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ]{2,}(?:\s+[a-zA-ZáéíóúÁÉÍÓÚñÑüÜ]{2,})+$/.test(
-    trimmed
-  );
+  return validatePersonNameStrict(name).valid;
 }
 
 /**
