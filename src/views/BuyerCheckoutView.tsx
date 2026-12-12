@@ -86,6 +86,14 @@ export const BuyerCheckoutView: React.FC<BuyerCheckoutViewProps> = ({
   const isEmailValid = isValidEmail(form.email);
 
   const isNameSuspicious = Boolean(suspiciousFields?.full_name);
+  const isCedulaSuspicious = Boolean(suspiciousFields?.cedula);
+  const isPhoneSuspicious = Boolean(suspiciousFields?.phone);
+  const isEmailSuspicious = Boolean(suspiciousFields?.email);
+  const hasAnySuspiciousField =
+    isNameSuspicious ||
+    isCedulaSuspicious ||
+    isPhoneSuspicious ||
+    isEmailSuspicious;
 
   const isFormValid =
     isNameValid && isCedulaValid && isPhoneValid && isEmailValid;
@@ -93,15 +101,19 @@ export const BuyerCheckoutView: React.FC<BuyerCheckoutViewProps> = ({
   const resolveTelemetryField = (
     target: EventTarget | null
   ): TelemetryFieldName | undefined => {
-    if (target instanceof HTMLElement && target.id === 'buyer-name') {
-      return 'full_name';
+    if (!(target instanceof HTMLElement)) {
+      return undefined;
     }
+    if (target.id === 'buyer-name') return 'full_name';
+    if (target.id === 'buyer-cedula') return 'cedula';
+    if (target.id === 'buyer-phone') return 'phone';
+    if (target.id === 'buyer-email') return 'email';
     return undefined;
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (isNameSuspicious) {
+    if (hasAnySuspiciousField) {
       return;
     }
     if (!isNameValid) {
@@ -316,21 +328,48 @@ export const BuyerCheckoutView: React.FC<BuyerCheckoutViewProps> = ({
                       autoComplete="off"
                       placeholder="28445892"
                       value={form.cedulaDigits}
+                      aria-invalid={isCedulaSuspicious ? 'true' : 'false'}
+                      aria-describedby={
+                        isCedulaSuspicious
+                          ? 'buyer-cedula-suspicious-alert'
+                          : undefined
+                      }
                       onChange={(e) => {
                         setLocalValidationError(null);
+                        const nextDigits = sanitizeDigitsOnly(e.target.value, 9);
+                        onFieldChange?.('cedula', nextDigits.length);
                         onChangeForm({
                           ...form,
-                          cedulaDigits: sanitizeDigitsOnly(e.target.value, 9),
+                          cedulaDigits: nextDigits,
                         });
                       }}
+                      onBlur={(e) => {
+                        onFieldBlur?.('cedula', e.currentTarget.value.length);
+                      }}
                       className={`w-full rounded-xl border bg-zinc-950 px-4 py-3 text-sm text-white placeholder-zinc-500 focus:outline-none ${
-                        form.cedulaDigits.length > 0 && !isCedulaValid
-                          ? 'border-amber-500/60 focus:border-amber-400'
-                          : 'border-zinc-800 focus:border-violet-500'
+                        isCedulaSuspicious
+                          ? 'border-amber-500/80 focus:border-amber-400'
+                          : form.cedulaDigits.length > 0 && !isCedulaValid
+                            ? 'border-amber-500/60 focus:border-amber-400'
+                            : 'border-zinc-800 focus:border-violet-500'
                       }`}
                     />
                   </div>
-                  {form.cedulaDigits.length > 0 && !isCedulaValid && (
+                  {isCedulaSuspicious && (
+                    <div
+                      id="buyer-cedula-suspicious-alert"
+                      role="alert"
+                      className="mt-2 flex items-start gap-2 rounded-xl border border-amber-500/50 bg-amber-950/50 px-3.5 py-2.5 text-xs font-medium text-amber-200"
+                    >
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                      <span>
+                        Comportamiento sospechoso en la entrada de la cédula, por favor ingrésela manualmente y vuelva a intentar.
+                      </span>
+                    </div>
+                  )}
+                  {!isCedulaSuspicious &&
+                    form.cedulaDigits.length > 0 &&
+                    !isCedulaValid && (
                     <p className="mt-1 text-[11px] text-amber-400">
                       Solo números enteros (entre 6 y 9 dígitos).
                     </p>
@@ -378,21 +417,48 @@ export const BuyerCheckoutView: React.FC<BuyerCheckoutViewProps> = ({
                       autoComplete="off"
                       placeholder="5524821"
                       value={form.phoneDigits}
+                      aria-invalid={isPhoneSuspicious ? 'true' : 'false'}
+                      aria-describedby={
+                        isPhoneSuspicious
+                          ? 'buyer-phone-suspicious-alert'
+                          : undefined
+                      }
                       onChange={(e) => {
                         setLocalValidationError(null);
+                        const nextPhone = sanitizeDigitsOnly(e.target.value, 7);
+                        onFieldChange?.('phone', nextPhone.length);
                         onChangeForm({
                           ...form,
-                          phoneDigits: sanitizeDigitsOnly(e.target.value, 7),
+                          phoneDigits: nextPhone,
                         });
                       }}
+                      onBlur={(e) => {
+                        onFieldBlur?.('phone', e.currentTarget.value.length);
+                      }}
                       className={`w-full rounded-xl border bg-zinc-950 px-4 py-3 text-sm text-white placeholder-zinc-500 focus:outline-none ${
-                        form.phoneDigits.length > 0 && !isPhoneValid
-                          ? 'border-amber-500/60 focus:border-amber-400'
-                          : 'border-zinc-800 focus:border-violet-500'
+                        isPhoneSuspicious
+                          ? 'border-amber-500/80 focus:border-amber-400'
+                          : form.phoneDigits.length > 0 && !isPhoneValid
+                            ? 'border-amber-500/60 focus:border-amber-400'
+                            : 'border-zinc-800 focus:border-violet-500'
                       }`}
                     />
                   </div>
-                  {form.phoneDigits.length > 0 && !isPhoneValid && (
+                  {isPhoneSuspicious && (
+                    <div
+                      id="buyer-phone-suspicious-alert"
+                      role="alert"
+                      className="mt-2 flex items-start gap-2 rounded-xl border border-amber-500/50 bg-amber-950/50 px-3.5 py-2.5 text-xs font-medium text-amber-200"
+                    >
+                      <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                      <span>
+                        Comportamiento sospechoso en la entrada del teléfono, por favor ingréselo manualmente y vuelva a intentar.
+                      </span>
+                    </div>
+                  )}
+                  {!isPhoneSuspicious &&
+                    form.phoneDigits.length > 0 &&
+                    !isPhoneValid && (
                     <p className="mt-1 text-[11px] text-amber-400">
                       Ingresa exactamente los 7 dígitos numéricos de tu celular.
                     </p>
@@ -422,20 +488,47 @@ export const BuyerCheckoutView: React.FC<BuyerCheckoutViewProps> = ({
                   autoComplete="off"
                   placeholder="ejemplo@correo.com"
                   value={form.email}
+                  aria-invalid={isEmailSuspicious ? 'true' : 'false'}
+                  aria-describedby={
+                    isEmailSuspicious
+                      ? 'buyer-email-suspicious-alert'
+                      : undefined
+                  }
                   onChange={(e) => {
                     setLocalValidationError(null);
+                    const nextEmail = sanitizeEmailInput(e.target.value, 100);
+                    onFieldChange?.('email', nextEmail.length);
                     onChangeForm({
                       ...form,
-                      email: sanitizeEmailInput(e.target.value, 100),
+                      email: nextEmail,
                     });
                   }}
+                  onBlur={(e) => {
+                    onFieldBlur?.('email', e.currentTarget.value.length);
+                  }}
                   className={`w-full rounded-xl border bg-zinc-950 px-4 py-3 text-sm text-white placeholder-zinc-500 focus:outline-none ${
-                    form.email.length > 0 && !isEmailValid
-                      ? 'border-amber-500/60 focus:border-amber-400'
-                      : 'border-zinc-800 focus:border-violet-500'
+                    isEmailSuspicious
+                      ? 'border-amber-500/80 focus:border-amber-400'
+                      : form.email.length > 0 && !isEmailValid
+                        ? 'border-amber-500/60 focus:border-amber-400'
+                        : 'border-zinc-800 focus:border-violet-500'
                   }`}
                 />
-                {form.email.length > 0 && !isEmailValid && (
+                {isEmailSuspicious && (
+                  <div
+                    id="buyer-email-suspicious-alert"
+                    role="alert"
+                    className="mt-2 flex items-start gap-2 rounded-xl border border-amber-500/50 bg-amber-950/50 px-3.5 py-2.5 text-xs font-medium text-amber-200"
+                  >
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-400" />
+                    <span>
+                      Comportamiento sospechoso en la entrada del correo electrónico, por favor ingréselo manualmente y vuelva a intentar.
+                    </span>
+                  </div>
+                )}
+                {!isEmailSuspicious &&
+                  form.email.length > 0 &&
+                  !isEmailValid && (
                   <p className="mt-1 text-[11px] text-amber-400">
                     Formato requerido: usuario@dominio.com (sin espacios ni
                     caracteres inválidos).
@@ -460,7 +553,7 @@ export const BuyerCheckoutView: React.FC<BuyerCheckoutViewProps> = ({
 
               <button
                 type="submit"
-                disabled={!isFormValid || isSubmitting || isNameSuspicious}
+                disabled={!isFormValid || isSubmitting || hasAnySuspiciousField}
                 className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-violet-600 to-emerald-500 px-6 py-4 text-base font-bold text-white shadow-lg shadow-violet-600/20 transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {isSubmitting ? (

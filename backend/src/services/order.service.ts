@@ -157,8 +157,8 @@ export class OrderService {
     const grossAmountBs = Math.round(totalQty * expectedUnitPriceBs * 100) / 100;
 
     // Fee calculation: [gross * 0.045] + [0.20 * bcv_rate]
-    const commissionPct = merchant.commission_pct || 0.045;
-    const fixedFeeUsd = merchant.fixed_fee_usd || 0.2;
+    const commissionPct = merchant.commission_pct ?? 0.045;
+    const fixedFeeUsd = merchant.fixed_fee_usd ?? 0.2;
     const pctFeeBs = Math.round(grossAmountBs * commissionPct * 100) / 100;
     const fixedFeeBs = Math.round(fixedFeeUsd * bcvRate * 100) / 100;
     const feeAmountBs = Math.round((pctFeeBs + fixedFeeBs) * 100) / 100;

@@ -108,14 +108,15 @@ jobs:
           npm ci
           npm --prefix backend ci
 
-      - name: Type-check & Build Frontend and Backend
+      - name: Type-check & Build Frontend, Admin (:5174) and Backend
         run: |
           npx tsc --noEmit
           npm --prefix backend exec tsc -- --noEmit
           npm run build
+          npm run build:admin
           npm run backend:build
 
-      - name: Run Backend Tests (29+ cases)
+      - name: Run Backend Tests (53+ cases — S1-S4)
         id: backend_tests
         run: |
           npm run test:backend | tee backend-tests.log
@@ -124,6 +125,7 @@ jobs:
         run: |
           pip install -r ai_service/requirements.txt
           python -m py_compile ai_service/generate_dataset.py ai_service/train_baseline.py ai_service/app.py ai_service/test_ai_service.py
+          python -m py_compile ml/service.py ml/train_and_evaluate.py ml/evaluate_model.py ml/plot_benchmark.py
           python ai_service/test_ai_service.py | tee ai-tests.log
           python -c "import sys; sys.path.insert(0, 'ai_service'); from app import app, FASTAPI_AVAILABLE; assert FASTAPI_AVAILABLE and app is not None; print('FastAPI AI smoke check OK')"
 
@@ -133,8 +135,8 @@ jobs:
           {
             echo "## 2. Build & Automated Tests"
             echo "- **Node.js:** $(node -v) (\`node:sqlite\` habilitado)"
-            echo "- **Compilación TS + Vite:** ✅ Exitosa (Frontend + Backend)"
-            echo "- **Backend Tests (\`certification.test.ts\` + \`backend.spec.ts\`):** ✅ Ejecutados"
+            echo "- **Compilación TS + Vite:** ✅ Exitosa (Frontend + Admin :5174 + Backend)"
+            echo "- **Backend Tests (\`backend.spec.ts\`, \`certification.test.ts\`, \`e2e_mvp.test.ts\`, \`admin.test.ts\`, \`s4_compliance.test.ts\`, \`ticket-email.test.ts\`, \`ticket-scanner.test.ts\`):** ✅ Ejecutados"
             echo "- **Python AI Baseline & FastAPI:** ✅ Validación sintáctica y suite \`test_ai_service.py\` aprobadas"
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -161,6 +163,7 @@ jobs:
             --config p/secrets \
             --exclude node_modules \
             --exclude dist \
+            --exclude dist-admin \
             --exclude .git \
             --exclude ai_service/dataset \
             --exclude ai_service/models \
@@ -329,6 +332,9 @@ jobs:
       - name: Start backend sandbox server & wait for healthcheck
         run: |
           mkdir -p dast-reports
+          ADMIN_TOKEN_RUNTIME="$(node -e "console.log(require('crypto').randomBytes(24).toString('hex'))")"
+          export ADMIN_INTERNAL_TOKEN="$ADMIN_TOKEN_RUNTIME"
+          echo "ADMIN_INTERNAL_TOKEN=$ADMIN_TOKEN_RUNTIME" >> "$GITHUB_ENV"
           nohup node backend/dist/server.js > dast-reports/backend-server.log 2>&1 &
           echo $! > backend.pid
           for i in $(seq 1 30); do
@@ -391,7 +397,7 @@ jobs:
           if summary_path:
               with open(summary_path, "a", encoding="utf-8") as s:
                   s.write("## 5. DAST — Suite HTTP Security + OWASP ZAP\n")
-                  s.write("- **Suite `test:security` (DAST-01 a DAST-08):** ✅ Aprobada (dile no a los blackhats)\n")
+                  s.write("- **Suite `test:security` (DAST-01 a DAST-09):** ✅ Aprobada (dile no a los blackhats)\n")
                   s.write(f"- **OWASP ZAP Baseline:** High `{len(high_alerts)}`, Medium `{len(med_alerts)}`, Low `{len(low_alerts)}`\n")
                   if high_alerts:
                       s.write("- **Alertas High/FAIL:** " + ", ".join(high_alerts) + "\n")

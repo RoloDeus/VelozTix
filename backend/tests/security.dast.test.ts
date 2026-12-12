@@ -428,13 +428,19 @@ describe('VelozTix Security DAST Suite - Controles Dinámicos HTTP (Equipo 3)', 
 
   it('DAST-09: Aplica RBAC fail-closed (401/403) y aislamiento estricto CORS (:5174 permitido vs :5173 bloqueado) en /api/v1/admin/*', async () => {
     // 1. Sin X-Admin-Token -> 401 ADMIN_UNAUTHORIZED con correlation_id y sin stack trace
-    const noTokenRes = await fetch(`${baseUrl}/api/v1/admin/overview`);
-    assert.strictEqual(noTokenRes.status, 401);
-    const noTokenRaw = await noTokenRes.text();
-    assert.doesNotMatch(noTokenRaw, /SQLITE|stack|node_modules|at\s+\w+/i);
-    const noTokenJson = JSON.parse(noTokenRaw);
-    assert.strictEqual(noTokenJson.error_code, 'ADMIN_UNAUTHORIZED');
-    assert.ok(noTokenJson.correlation_id);
+    for (const adminPath of [
+      '/api/v1/admin/overview',
+      '/api/v1/admin/merchants',
+      '/api/v1/admin/events',
+    ]) {
+      const noTokenRes = await fetch(`${baseUrl}${adminPath}`);
+      assert.strictEqual(noTokenRes.status, 401);
+      const noTokenRaw = await noTokenRes.text();
+      assert.doesNotMatch(noTokenRaw, /SQLITE|stack|node_modules|at\s+\w+/i);
+      const noTokenJson = JSON.parse(noTokenRaw);
+      assert.strictEqual(noTokenJson.error_code, 'ADMIN_UNAUTHORIZED');
+      assert.ok(noTokenJson.correlation_id);
+    }
 
     // 2. X-Admin-Token inválido -> 401 ADMIN_UNAUTHORIZED
     const badTokenRes = await fetch(`${baseUrl}/api/v1/admin/overview`, {
@@ -444,7 +450,7 @@ describe('VelozTix Security DAST Suite - Controles Dinámicos HTTP (Equipo 3)', 
     const badTokenJson = (await badTokenRes.json()) as { error_code: string };
     assert.strictEqual(badTokenJson.error_code, 'ADMIN_UNAUTHORIZED');
 
-    // 3. Aislamiento CORS: portal comprador (:5173) bloqueado en preflight OPTIONS y GET
+    // 3. Aislamiento CORS: portal comprador (:5173) bloqueado en preflight OPTIONS (GET y PATCH) y GET
     const buyerPreflight = await fetch(`${baseUrl}/api/v1/admin/overview`, {
       method: 'OPTIONS',
       headers: {
@@ -455,12 +461,28 @@ describe('VelozTix Security DAST Suite - Controles Dinámicos HTTP (Equipo 3)', 
     });
     assert.strictEqual(buyerPreflight.headers.get('access-control-allow-origin'), null);
 
+    const buyerPatchPreflight = await fetch(
+      `${baseUrl}/api/v1/admin/merchants/MRC_UCAB_00129/commission`,
+      {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'http://localhost:5173',
+          'Access-Control-Request-Method': 'PATCH',
+          'Access-Control-Request-Headers': 'X-Admin-Token, Content-Type',
+        },
+      }
+    );
+    assert.strictEqual(
+      buyerPatchPreflight.headers.get('access-control-allow-origin'),
+      null
+    );
+
     const buyerGet = await fetch(`${baseUrl}/api/v1/admin/overview`, {
       headers: { Origin: 'http://localhost:5173' },
     });
     assert.strictEqual(buyerGet.headers.get('access-control-allow-origin'), null);
 
-    // 4. Preflight CORS desde consola administrativa (:5174) -> permitido
+    // 4. Preflight CORS desde consola administrativa (:5174) -> permitido (GET y PATCH)
     const adminPreflight = await fetch(`${baseUrl}/api/v1/admin/overview`, {
       method: 'OPTIONS',
       headers: {
@@ -471,6 +493,22 @@ describe('VelozTix Security DAST Suite - Controles Dinámicos HTTP (Equipo 3)', 
     });
     assert.strictEqual(
       adminPreflight.headers.get('access-control-allow-origin'),
+      'http://localhost:5174'
+    );
+
+    const adminPatchPreflight = await fetch(
+      `${baseUrl}/api/v1/admin/merchants/MRC_UCAB_00129/commission`,
+      {
+        method: 'OPTIONS',
+        headers: {
+          Origin: 'http://localhost:5174',
+          'Access-Control-Request-Method': 'PATCH',
+          'Access-Control-Request-Headers': 'X-Admin-Token, Content-Type',
+        },
+      }
+    );
+    assert.strictEqual(
+      adminPatchPreflight.headers.get('access-control-allow-origin'),
       'http://localhost:5174'
     );
 
@@ -502,6 +540,32 @@ describe('VelozTix Security DAST Suite - Controles Dinámicos HTTP (Equipo 3)', 
       assert.strictEqual(
         okRes.headers.get('access-control-allow-origin'),
         'http://localhost:5174'
+      );
+
+      // 6. Exportación RegTech CSV en vivo: 200 OK, marca sandbox InstaWeb y sello SHA-256 íntegro
+      const regtechCsvRes = await fetch(
+        `${baseUrl}/api/v1/admin/regtech/report?format=csv`,
+        {
+          headers: {
+            Origin: 'http://localhost:5174',
+            'X-Admin-Token': adminToken,
+          },
+        }
+      );
+      assert.strictEqual(regtechCsvRes.status, 200);
+      assert.match(regtechCsvRes.headers.get('content-type') || '', /text\/csv/i);
+      assert.strictEqual(
+        regtechCsvRes.headers.get('x-gateway-mode'),
+        '[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]'
+      );
+      const csvText = await regtechCsvRes.text();
+      const expectedSha256 = crypto
+        .createHash('sha256')
+        .update(csvText, 'utf8')
+        .digest('hex');
+      assert.strictEqual(
+        regtechCsvRes.headers.get('x-report-sha256'),
+        expectedSha256
       );
     }
   });

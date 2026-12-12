@@ -11,7 +11,7 @@ import { securityHeadersMiddleware } from './middlewares/security-headers.middle
 import { createIpRateLimiter } from './middlewares/rate-limit.middleware.js';
 import { INSTAWEB_SANDBOX_LABEL } from './services/instaweb-adapter.service.js';
 
-// Extend Express Request type to include rawBody & correlationId
+// Extend Express Request type to include rawBody & correlationId...pq esta en ingles cf
 declare global {
   namespace Express {
     interface Request {
@@ -117,7 +117,7 @@ export function createApp(
       }
       callback(null, false);
     },
-    methods: ['GET', 'POST', 'OPTIONS'],
+    methods: ['GET', 'POST', 'PATCH', 'OPTIONS'],
     allowedHeaders: corsAllowedHeaders,
     exposedHeaders: ['X-Report-SHA256'],
   });
@@ -290,9 +290,11 @@ export function createApp(
     clock: container.clock,
     auditRepo: container.auditRepo,
     eventRepo: container.eventRepo,
+    merchantRepo: container.merchantRepo,
     orderRepo: container.orderRepo,
     telemetryRepo: container.telemetryRepo,
     ticketRepo: container.ticketRepo,
+    redis: container.redis,
     bcvRateService: container.bcvRateService,
     aiEngine: container.aiEngine,
     aiServiceUrl: container.config.aiServiceUrl || 'http://127.0.0.1:8001',

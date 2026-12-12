@@ -457,6 +457,205 @@ paths:
         '401':
           description: Cabecera X-Admin-Token ausente o inválida.
 
+  /api/v1/admin/merchants:
+    get:
+      tags:
+        - Admin
+      summary: Listar organizadores registrados y configuración de comisiones (Zero PII)
+      operationId: getAdminMerchants
+      security:
+        - AdminTokenAuth: []
+      responses:
+        '200':
+          description: Listado global de organizadores y sus tarifas configuradas.
+        '401':
+          description: Cabecera X-Admin-Token ausente o inválida.
+    post:
+      tags:
+        - Admin
+      summary: Registrar nuevo organizador global (requiere rol SUPERADMIN)
+      operationId: postAdminMerchant
+      security:
+        - AdminTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name, rif_masked, bank_code, phone_masked]
+              properties:
+                merchant_id:
+                  type: string
+                name:
+                  type: string
+                rif_masked:
+                  type: string
+                bank_code:
+                  type: string
+                  pattern: '^[0-9]{4}$'
+                phone_masked:
+                  type: string
+                account_masked:
+                  type: string
+                commission_pct:
+                  type: number
+                  minimum: 0
+                  maximum: 0.3
+                fixed_fee_usd:
+                  type: number
+                  minimum: 0
+                  maximum: 25
+      responses:
+        '201':
+          description: Organizador registrado correctamente.
+        '400':
+          description: Datos inválidos o potencialmente inseguros.
+        '401':
+          description: Cabecera X-Admin-Token ausente o inválida.
+        '403':
+          description: Rol administrativo insuficiente (requiere SUPERADMIN).
+
+  /api/v1/admin/merchants/{merchant_id}/commission:
+    patch:
+      tags:
+        - Admin
+      summary: Actualizar porcentaje de comisión y tarifa fija USD de un organizador (SUPERADMIN)
+      operationId: patchAdminMerchantCommission
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - name: merchant_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                commission_pct:
+                  type: number
+                  minimum: 0
+                  maximum: 0.3
+                fixed_fee_usd:
+                  type: number
+                  minimum: 0
+                  maximum: 25
+      responses:
+        '200':
+          description: Configuración de comisiones actualizada.
+        '400':
+          description: Configuración fuera de rango.
+        '401':
+          description: Cabecera X-Admin-Token ausente o inválida.
+        '403':
+          description: Rol administrativo insuficiente (requiere SUPERADMIN).
+        '404':
+          description: Organizador no encontrado.
+
+  /api/v1/admin/events:
+    get:
+      tags:
+        - Admin
+      summary: Listar catálogo global de eventos con stock en vivo desde Redis (Zero PII)
+      operationId: getAdminEvents
+      security:
+        - AdminTokenAuth: []
+      responses:
+        '200':
+          description: Listado global de eventos, precios, aforo y comisiones asociadas.
+        '401':
+          description: Cabecera X-Admin-Token ausente o inválida.
+    post:
+      tags:
+        - Admin
+      summary: Crear evento global e inicializar su inventario en Redis TTL 300s (SUPERADMIN)
+      operationId: postAdminEvent
+      security:
+        - AdminTokenAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [merchant_id, event_name, ticket_price_bs, total_stock, event_date]
+              properties:
+                event_id:
+                  type: string
+                merchant_id:
+                  type: string
+                event_name:
+                  type: string
+                ticket_price_bs:
+                  type: number
+                total_stock:
+                  type: integer
+                event_date:
+                  type: string
+                  format: date
+                status:
+                  type: string
+                  enum: [ACTIVE, SOLD_OUT, CLOSED]
+      responses:
+        '201':
+          description: Evento creado y stock inicializado en Redis.
+        '400':
+          description: Parámetros del evento inválidos.
+        '401':
+          description: Cabecera X-Admin-Token ausente o inválida.
+        '403':
+          description: Rol administrativo insuficiente (requiere SUPERADMIN).
+
+  /api/v1/admin/events/{event_id}:
+    patch:
+      tags:
+        - Admin
+      summary: Editar precio, aforo o estado de un evento global sincronizando Redis (SUPERADMIN)
+      operationId: patchAdminEvent
+      security:
+        - AdminTokenAuth: []
+      parameters:
+        - name: event_id
+          in: path
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                event_name:
+                  type: string
+                ticket_price_bs:
+                  type: number
+                total_stock:
+                  type: integer
+                status:
+                  type: string
+                  enum: [ACTIVE, SOLD_OUT, CLOSED]
+                event_date:
+                  type: string
+                  format: date
+      responses:
+        '200':
+          description: Evento actualizado y sincronizado en caché Redis.
+        '400':
+          description: Parámetros de actualización inválidos.
+        '401':
+          description: Cabecera X-Admin-Token ausente o inválida.
+        '403':
+          description: Rol administrativo insuficiente (requiere SUPERADMIN).
+        '409':
+          description: Reducción de aforo incompatible con boletos vendidos o reservados.
+
 components:
   securitySchemes:
     BearerAuth:
