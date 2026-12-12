@@ -3,15 +3,18 @@ import { Router, Request, Response, NextFunction } from 'express';
 import { createAdminAuthMiddleware } from '../middlewares/admin-auth.middleware.js';
 import { AuditRepository } from '../db/repositories/audit.repository.js';
 import { EventRepository } from '../db/repositories/event.repository.js';
+import { MerchantRepository } from '../db/repositories/merchant.repository.js';
 import { OrderRepository } from '../db/repositories/order.repository.js';
 import { TelemetryRepository } from '../db/repositories/telemetry.repository.js';
 import { TicketRepository } from '../db/repositories/ticket.repository.js';
 import { IBcvRateService } from '../services/bcv-rate.service.js';
 import { IBehaviorAiEngine } from '../services/ai-scoring.service.js';
 import { IClock } from '../services/clock.js';
+import { InMemoryRedisService } from '../services/redis-simulator.service.js';
 import {
   AuditEventType,
   AuditLedgerRecord,
+  EventStatus,
   mapToCommercialProfileTag,
   TelemetrySession,
 } from '../types/domain.js';
@@ -21,9 +24,11 @@ export interface AdminRouterDeps {
   clock: IClock;
   auditRepo: AuditRepository;
   eventRepo: EventRepository;
+  merchantRepo: MerchantRepository;
   orderRepo: OrderRepository;
   telemetryRepo: TelemetryRepository;
   ticketRepo: TicketRepository;
+  redis: InMemoryRedisService;
   bcvRateService: IBcvRateService;
   aiEngine: IBehaviorAiEngine;
   aiServiceUrl: string;
@@ -131,6 +136,40 @@ function round2(n: number): number {
   return Math.round(n * 100) / 100;
 }
 
+const ALLOWED_EVENT_STATUSES = new Set<EventStatus>(['ACTIVE', 'SOLD_OUT', 'CLOSED']);
+
+/**
+ * Validación lineal segura (anti-ReDoS) de texto administrativo:
+ * rechaza etiquetas HTML, caracteres de control y prefijos de Formula Injection.
+ */
+function isSafeAdminText(value: unknown, minLen: number, maxLen: number): value is string {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (trimmed.length < minLen || trimmed.length > maxLen) return false;
+  if (/[\x00-\x1F\x7F<>]/.test(trimmed)) return false;
+  if (/^[=+\-@]/.test(trimmed)) return false;
+  return true;
+}
+
+/**
+ * RBAC fail-closed: exige rol SUPERADMIN para operaciones de escritura.
+ */
+function requireSuperAdminRole(req: Request, res: Response, message: string): boolean {
+  const rawRole = req.headers['x-admin-role'];
+  const adminRole = (Array.isArray(rawRole) ? rawRole[0] : rawRole || 'SUPERADMIN')
+    .trim()
+    .toUpperCase();
+  if (adminRole !== 'SUPERADMIN') {
+    res.status(403).json({
+      error_code: 'ADMIN_FORBIDDEN',
+      message,
+      correlation_id: req.correlationId,
+    });
+    return false;
+  }
+  return true;
+}
+
 export function createAdminRouter(deps: AdminRouterDeps): Router {
   const router = Router();
   router.use(createAdminAuthMiddleware(deps.adminToken));
@@ -202,6 +241,7 @@ export function createAdminRouter(deps: AdminRouterDeps): Router {
   router.get('/overview', (_req: Request, res: Response, next: NextFunction) => {
     try {
       const events = deps.eventRepo.findAll();
+      const merchants = deps.merchantRepo.findAll();
       const orders = deps.orderRepo.findAll();
       const telemetrySessions = deps.telemetryRepo.findAll();
       const bcvRate = deps.bcvRateService.getRateSync();
@@ -239,6 +279,7 @@ export function createAdminRouter(deps: AdminRouterDeps): Router {
 
       res.status(200).json({
         total_events: events.length,
+        total_merchants: merchants.length,
         total_stock_capacity: totalStockCapacity,
         orders_total: orders.length,
         orders_by_status: ordersByStatus,
@@ -392,16 +433,13 @@ export function createAdminRouter(deps: AdminRouterDeps): Router {
   router.post('/hitl/review', (req: Request, res: Response, next: NextFunction) => {
     try {
       // RBAC fail-closed: un operador con rol de solo lectura (ej. AUDITOR) no puede ejecutar dictámenes privilegiados
-      const rawRole = req.headers['x-admin-role'];
-      const adminRole = (Array.isArray(rawRole) ? rawRole[0] : rawRole || 'SUPERADMIN')
-        .trim()
-        .toUpperCase();
-      if (adminRole !== 'SUPERADMIN') {
-        res.status(403).json({
-          error_code: 'ADMIN_FORBIDDEN',
-          message:
-            'El rol actual no tiene permisos para ejecutar operaciones privilegiadas HITL (requiere SUPERADMIN).',
-        });
+      if (
+        !requireSuperAdminRole(
+          req,
+          res,
+          'El rol actual no tiene permisos para ejecutar operaciones privilegiadas HITL (requiere SUPERADMIN).'
+        )
+      ) {
         return;
       }
 
@@ -650,6 +688,558 @@ export function createAdminRouter(deps: AdminRouterDeps): Router {
       res.status(200).json({
         ...reportBody,
         integrity_sha256: integritySha256,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  // 7. Gestión Global de Organizadores y Comisiones (Zero PII)
+  router.get('/merchants', (_req: Request, res: Response, next: NextFunction) => {
+    try {
+      const merchants = deps.merchantRepo.findAll();
+      const events = deps.eventRepo.findAll();
+      const orders = deps.orderRepo.findAll();
+
+      const eventsCountByMerchant = new Map<string, number>();
+      for (const ev of events) {
+        eventsCountByMerchant.set(
+          ev.merchant_id,
+          (eventsCountByMerchant.get(ev.merchant_id) ?? 0) + 1
+        );
+      }
+
+      const orderStatsByMerchant = new Map<
+        string,
+        { orders_count: number; total_gross_bs: number; total_commissions_bs: number }
+      >();
+      for (const ord of orders) {
+        const stats = orderStatsByMerchant.get(ord.merchant_id) ?? {
+          orders_count: 0,
+          total_gross_bs: 0,
+          total_commissions_bs: 0,
+        };
+        stats.orders_count += 1;
+        if (
+          ord.status === 'CAPTURED' ||
+          ord.status === 'SETTLED' ||
+          ord.status === 'RECONCILED'
+        ) {
+          stats.total_gross_bs += ord.gross_amount_bs;
+          stats.total_commissions_bs += ord.fee_amount_bs;
+        }
+        orderStatsByMerchant.set(ord.merchant_id, stats);
+      }
+
+      const items = merchants.map((m) => {
+        const ordStats = orderStatsByMerchant.get(m.merchant_id);
+        return {
+          ...m,
+          events_count: eventsCountByMerchant.get(m.merchant_id) ?? 0,
+          orders_count: ordStats?.orders_count ?? 0,
+          total_gross_bs: round2(ordStats?.total_gross_bs ?? 0),
+          total_commissions_bs: round2(ordStats?.total_commissions_bs ?? 0),
+        };
+      });
+
+      res.status(200).json({
+        items,
+        total: items.length,
+        pii_exposed: false,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/merchants', (req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (
+        !requireSuperAdminRole(
+          req,
+          res,
+          'El rol actual no tiene permisos para registrar organizadores (requiere SUPERADMIN).'
+        )
+      ) {
+        return;
+      }
+
+      const body = (req.body || {}) as Record<string, unknown>;
+      if (!isSafeAdminText(body.name, 3, 80)) {
+        res.status(400).json({
+          error_code: 'INVALID_MERCHANT_NAME',
+          message: 'El nombre del organizador debe tener entre 3 y 80 caracteres válidos.',
+          correlation_id: req.correlationId,
+        });
+        return;
+      }
+      if (!isSafeAdminText(body.rif_masked, 5, 24)) {
+        res.status(400).json({
+          error_code: 'INVALID_MERCHANT_RIF',
+          message: 'El RIF enmascarado debe tener entre 5 y 24 caracteres válidos.',
+          correlation_id: req.correlationId,
+        });
+        return;
+      }
+      const bankCode = typeof body.bank_code === 'string' ? body.bank_code.trim() : '';
+      if (!/^\d{4}$/.test(bankCode)) {
+        res.status(400).json({
+          error_code: 'INVALID_BANK_CODE',
+          message: 'El código bancario debe contener exactamente 4 dígitos.',
+          correlation_id: req.correlationId,
+        });
+        return;
+      }
+      if (!isSafeAdminText(body.phone_masked, 7, 20)) {
+        res.status(400).json({
+          error_code: 'INVALID_MERCHANT_PHONE',
+          message: 'El teléfono enmascarado debe tener entre 7 y 20 caracteres válidos.',
+          correlation_id: req.correlationId,
+        });
+        return;
+      }
+
+      const accountMasked = isSafeAdminText(body.account_masked, 8, 32)
+        ? body.account_masked.trim()
+        : `${bankCode}0000************`;
+
+      const commissionPct =
+        body.commission_pct === undefined ? 0.045 : Number(body.commission_pct);
+      const fixedFeeUsd =
+        body.fixed_fee_usd === undefined ? 0.2 : Number(body.fixed_fee_usd);
+      if (
+        !Number.isFinite(commissionPct) ||
+        commissionPct < 0 ||
+        commissionPct > 0.3 ||
+        !Number.isFinite(fixedFeeUsd) ||
+        fixedFeeUsd < 0 ||
+        fixedFeeUsd > 25
+      ) {
+        res.status(400).json({
+          error_code: 'INVALID_COMMISSION_CONFIG',
+          message:
+            'Las comisiones deben ser commission_pct entre 0 y 0.30 y fixed_fee_usd entre 0 y 25.',
+          correlation_id: req.correlationId,
+        });
+        return;
+      }
+
+      let merchantId: string;
+      if (body.merchant_id !== undefined && String(body.merchant_id).trim() !== '') {
+        const candidateId = String(body.merchant_id).trim();
+        if (!/^[A-Za-z0-9_-]{3,48}$/.test(candidateId)) {
+          res.status(400).json({
+            error_code: 'INVALID_MERCHANT_ID',
+            message: 'merchant_id solo permite caracteres alfanuméricos, _ y - (3-48 chars).',
+            correlation_id: req.correlationId,
+          });
+          return;
+        }
+        merchantId = candidateId;
+      } else {
+        merchantId = `MRC_ADM_${crypto.randomBytes(4).toString('hex').toUpperCase()}`;
+      }
+
+      if (deps.merchantRepo.findById(merchantId)) {
+        res.status(409).json({
+          error_code: 'MERCHANT_ALREADY_EXISTS',
+          message: `Ya existe un organizador registrado con merchant_id ${merchantId}.`,
+          correlation_id: req.correlationId,
+        });
+        return;
+      }
+
+      const newMerchant = {
+        merchant_id: merchantId,
+        name: body.name.trim(),
+        rif_masked: body.rif_masked.trim(),
+        bank_code: bankCode,
+        phone_masked: body.phone_masked.trim(),
+        account_masked: accountMasked,
+        commission_pct: Number(commissionPct.toFixed(4)),
+        fixed_fee_usd: round2(fixedFeeUsd),
+        created_at: deps.clock.toISOString(),
+      };
+      deps.merchantRepo.upsert(newMerchant);
+
+      res.status(201).json({
+        merchant: newMerchant,
+        pii_exposed: false,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch(
+    '/merchants/:merchant_id/commission',
+    (req: Request, res: Response, next: NextFunction) => {
+      try {
+        if (
+          !requireSuperAdminRole(
+            req,
+            res,
+            'El rol actual no tiene permisos para modificar comisiones (requiere SUPERADMIN).'
+          )
+        ) {
+          return;
+        }
+
+        const merchantId = String(req.params.merchant_id || '').trim();
+        const existing = deps.merchantRepo.findById(merchantId);
+        if (!existing) {
+          res.status(404).json({
+            error_code: 'MERCHANT_NOT_FOUND',
+            message: `No se encontró el organizador ${merchantId}.`,
+            correlation_id: req.correlationId,
+          });
+          return;
+        }
+
+        const body = (req.body || {}) as Record<string, unknown>;
+        const hasPct = body.commission_pct !== undefined;
+        const hasFixed = body.fixed_fee_usd !== undefined;
+        if (!hasPct && !hasFixed) {
+          res.status(400).json({
+            error_code: 'INVALID_COMMISSION_CONFIG',
+            message: 'Debe enviar commission_pct o fixed_fee_usd.',
+            correlation_id: req.correlationId,
+          });
+          return;
+        }
+
+        const nextPct = hasPct ? Number(body.commission_pct) : existing.commission_pct;
+        const nextFixed = hasFixed ? Number(body.fixed_fee_usd) : existing.fixed_fee_usd;
+        if (
+          !Number.isFinite(nextPct) ||
+          nextPct < 0 ||
+          nextPct > 0.3 ||
+          !Number.isFinite(nextFixed) ||
+          nextFixed < 0 ||
+          nextFixed > 25
+        ) {
+          res.status(400).json({
+            error_code: 'INVALID_COMMISSION_CONFIG',
+            message:
+              'Valores fuera de rango: commission_pct (0 a 0.30) y fixed_fee_usd (0 a 25 USD).',
+            correlation_id: req.correlationId,
+          });
+          return;
+        }
+
+        const updated = {
+          ...existing,
+          commission_pct: Number(nextPct.toFixed(4)),
+          fixed_fee_usd: round2(nextFixed),
+        };
+        deps.merchantRepo.upsert(updated);
+
+        res.status(200).json({
+          merchant: updated,
+          updated_at_utc: deps.clock.toISOString(),
+          pii_exposed: false,
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // 8. Gestión Global de Eventos (CRUD + sincronización de inventario en Redis)
+  router.get('/events', (_req: Request, res: Response, next: NextFunction) => {
+    try {
+      const events = deps.eventRepo.findAll();
+      const merchantsById = new Map(
+        deps.merchantRepo.findAll().map((m) => [m.merchant_id, m])
+      );
+      const bcvRate = deps.bcvRateService.getRateSync();
+
+      const items = events.map((ev) => {
+        const merchant = merchantsById.get(ev.merchant_id);
+        const stock = deps.redis.getStock(ev.event_id);
+        return {
+          ...ev,
+          merchant_name: merchant?.name ?? ev.merchant_id,
+          commission_pct: merchant?.commission_pct ?? 0.045,
+          fixed_fee_usd: merchant?.fixed_fee_usd ?? 0.2,
+          available_stock: stock ? stock.availableStock : ev.total_stock,
+          reserved_stock: stock ? stock.reservedStock : 0,
+          sold_stock: stock ? stock.soldStock : 0,
+          ticket_price_usd_est: bcvRate > 0 ? round2(ev.ticket_price_bs / bcvRate) : 0,
+        };
+      });
+
+      res.status(200).json({
+        items,
+        total: items.length,
+        bcv_rate_bs: bcvRate,
+        pii_exposed: false,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/events', (req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (
+        !requireSuperAdminRole(
+          req,
+          res,
+          'El rol actual no tiene permisos para crear eventos globales (requiere SUPERADMIN).'
+        )
+      ) {
+        return;
+      }
+
+      const body = (req.body || {}) as Record<string, unknown>;
+      const merchantId =
+        typeof body.merchant_id === 'string' ? body.merchant_id.trim() : '';
+      const merchant = deps.merchantRepo.findById(merchantId);
+      if (!merchant) {
+        res.status(404).json({
+          error_code: 'MERCHANT_NOT_FOUND',
+          message: `El organizador ${merchantId || '(vacío)'} no existe.`,
+          correlation_id: req.correlationId,
+        });
+        return;
+      }
+
+      if (!isSafeAdminText(body.event_name, 3, 120)) {
+        res.status(400).json({
+          error_code: 'INVALID_EVENT_NAME',
+          message: 'El nombre del evento debe tener entre 3 y 120 caracteres válidos.',
+          correlation_id: req.correlationId,
+        });
+        return;
+      }
+
+      const ticketPriceBs = Number(body.ticket_price_bs);
+      if (!Number.isFinite(ticketPriceBs) || ticketPriceBs <= 0 || ticketPriceBs > 1_000_000) {
+        res.status(400).json({
+          error_code: 'INVALID_TICKET_PRICE',
+          message: 'ticket_price_bs debe ser un monto positivo menor o igual a 1,000,000 Bs.',
+          correlation_id: req.correlationId,
+        });
+        return;
+      }
+
+      const totalStock = Number(body.total_stock);
+      if (!Number.isInteger(totalStock) || totalStock < 1 || totalStock > 100_000) {
+        res.status(400).json({
+          error_code: 'INVALID_TOTAL_STOCK',
+          message: 'total_stock debe ser un entero entre 1 y 100,000.',
+          correlation_id: req.correlationId,
+        });
+        return;
+      }
+
+      const eventDate = typeof body.event_date === 'string' ? body.event_date.trim() : '';
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) {
+        res.status(400).json({
+          error_code: 'INVALID_EVENT_DATE',
+          message: 'event_date debe tener formato YYYY-MM-DD.',
+          correlation_id: req.correlationId,
+        });
+        return;
+      }
+
+      const rawStatus =
+        typeof body.status === 'string' ? body.status.trim().toUpperCase() : 'ACTIVE';
+      if (!ALLOWED_EVENT_STATUSES.has(rawStatus as EventStatus)) {
+        res.status(400).json({
+          error_code: 'INVALID_EVENT_STATUS',
+          message: 'status debe ser ACTIVE, SOLD_OUT o CLOSED.',
+          correlation_id: req.correlationId,
+        });
+        return;
+      }
+
+      let eventId: string;
+      if (body.event_id !== undefined && String(body.event_id).trim() !== '') {
+        const candidateId = String(body.event_id).trim();
+        if (!/^[A-Za-z0-9_-]{3,64}$/.test(candidateId)) {
+          res.status(400).json({
+            error_code: 'INVALID_EVENT_ID',
+            message: 'event_id solo permite caracteres alfanuméricos, _ y - (3-64 chars).',
+            correlation_id: req.correlationId,
+          });
+          return;
+        }
+        eventId = candidateId;
+      } else {
+        eventId = `evt_adm_${crypto.randomBytes(4).toString('hex')}`;
+      }
+
+      if (deps.eventRepo.findById(eventId)) {
+        res.status(409).json({
+          error_code: 'EVENT_ALREADY_EXISTS',
+          message: `Ya existe un evento registrado con event_id ${eventId}.`,
+          correlation_id: req.correlationId,
+        });
+        return;
+      }
+
+      const eventRecord = {
+        event_id: eventId,
+        merchant_id: merchant.merchant_id,
+        event_name: body.event_name.trim(),
+        ticket_price_bs: round2(ticketPriceBs),
+        total_stock: totalStock,
+        status: rawStatus as EventStatus,
+        event_date: eventDate,
+      };
+      deps.eventRepo.upsert(eventRecord);
+      deps.redis.initEventStock(eventRecord.event_id, eventRecord.total_stock, 0);
+
+      const stock = deps.redis.getStock(eventRecord.event_id);
+      res.status(201).json({
+        event: {
+          ...eventRecord,
+          merchant_name: merchant.name,
+          available_stock: stock ? stock.availableStock : eventRecord.total_stock,
+          reserved_stock: stock ? stock.reservedStock : 0,
+          sold_stock: stock ? stock.soldStock : 0,
+        },
+        pii_exposed: false,
+      });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch('/events/:event_id', (req: Request, res: Response, next: NextFunction) => {
+    try {
+      if (
+        !requireSuperAdminRole(
+          req,
+          res,
+          'El rol actual no tiene permisos para modificar eventos (requiere SUPERADMIN).'
+        )
+      ) {
+        return;
+      }
+
+      const eventId = String(req.params.event_id || '').trim();
+      const existing = deps.eventRepo.findById(eventId);
+      if (!existing) {
+        res.status(404).json({
+          error_code: 'EVENT_NOT_FOUND',
+          message: `No se encontró el evento ${eventId}.`,
+          correlation_id: req.correlationId,
+        });
+        return;
+      }
+
+      const body = (req.body || {}) as Record<string, unknown>;
+
+      let nextName = existing.event_name;
+      if (body.event_name !== undefined) {
+        if (!isSafeAdminText(body.event_name, 3, 120)) {
+          res.status(400).json({
+            error_code: 'INVALID_EVENT_NAME',
+            message: 'El nombre del evento debe tener entre 3 y 120 caracteres válidos.',
+            correlation_id: req.correlationId,
+          });
+          return;
+        }
+        nextName = body.event_name.trim();
+      }
+
+      let nextPriceBs = existing.ticket_price_bs;
+      if (body.ticket_price_bs !== undefined) {
+        const parsed = Number(body.ticket_price_bs);
+        if (!Number.isFinite(parsed) || parsed <= 0 || parsed > 1_000_000) {
+          res.status(400).json({
+            error_code: 'INVALID_TICKET_PRICE',
+            message: 'ticket_price_bs debe ser un monto positivo menor o igual a 1,000,000 Bs.',
+            correlation_id: req.correlationId,
+          });
+          return;
+        }
+        nextPriceBs = round2(parsed);
+      }
+
+      let nextStock = existing.total_stock;
+      if (body.total_stock !== undefined) {
+        const parsedStock = Number(body.total_stock);
+        if (!Number.isInteger(parsedStock) || parsedStock < 1 || parsedStock > 100_000) {
+          res.status(400).json({
+            error_code: 'INVALID_TOTAL_STOCK',
+            message: 'total_stock debe ser un entero entre 1 y 100,000.',
+            correlation_id: req.correlationId,
+          });
+          return;
+        }
+        const currentStock = deps.redis.getStock(existing.event_id);
+        const committed = currentStock
+          ? currentStock.soldStock + currentStock.reservedStock
+          : 0;
+        if (parsedStock < committed) {
+          res.status(409).json({
+            error_code: 'INVALID_STOCK_REDUCTION',
+            message: `El aforo total (${parsedStock}) no puede ser menor al stock ya vendido o reservado (${committed}).`,
+            correlation_id: req.correlationId,
+          });
+          return;
+        }
+        nextStock = parsedStock;
+      }
+
+      let nextStatus = existing.status;
+      if (body.status !== undefined) {
+        const candidate =
+          typeof body.status === 'string' ? body.status.trim().toUpperCase() : '';
+        if (!ALLOWED_EVENT_STATUSES.has(candidate as EventStatus)) {
+          res.status(400).json({
+            error_code: 'INVALID_EVENT_STATUS',
+            message: 'status debe ser ACTIVE, SOLD_OUT o CLOSED.',
+            correlation_id: req.correlationId,
+          });
+          return;
+        }
+        nextStatus = candidate as EventStatus;
+      }
+
+      let nextDate = existing.event_date;
+      if (body.event_date !== undefined) {
+        const candidateDate =
+          typeof body.event_date === 'string' ? body.event_date.trim() : '';
+        if (!/^\d{4}-\d{2}-\d{2}$/.test(candidateDate)) {
+          res.status(400).json({
+            error_code: 'INVALID_EVENT_DATE',
+            message: 'event_date debe tener formato YYYY-MM-DD.',
+            correlation_id: req.correlationId,
+          });
+          return;
+        }
+        nextDate = candidateDate;
+      }
+
+      const updated = {
+        ...existing,
+        event_name: nextName,
+        ticket_price_bs: nextPriceBs,
+        total_stock: nextStock,
+        status: nextStatus,
+        event_date: nextDate,
+      };
+      deps.eventRepo.upsert(updated);
+      deps.redis.initEventStock(updated.event_id, updated.total_stock);
+
+      const stock = deps.redis.getStock(updated.event_id);
+      const merchant = deps.merchantRepo.findById(updated.merchant_id);
+
+      res.status(200).json({
+        event: {
+          ...updated,
+          merchant_name: merchant?.name ?? updated.merchant_id,
+          available_stock: stock ? stock.availableStock : updated.total_stock,
+          reserved_stock: stock ? stock.reservedStock : 0,
+          sold_stock: stock ? stock.soldStock : 0,
+        },
+        updated_at_utc: deps.clock.toISOString(),
+        pii_exposed: false,
       });
     } catch (err) {
       next(err);

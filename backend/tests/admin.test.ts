@@ -49,6 +49,8 @@ describe('VelozTix Back-Office Admin, HITL & RegTech (/api/v1/admin/*)', () => {
   it('rechaza con HTTP 401 ADMIN_UNAUTHORIZED sin X-Admin-Token o con token inválido', async () => {
     const endpoints = [
       '/api/v1/admin/overview',
+      '/api/v1/admin/merchants',
+      '/api/v1/admin/events',
       '/api/v1/admin/audit-ledger',
       '/api/v1/admin/ai-governance',
       '/api/v1/admin/hitl/rejections',
@@ -322,5 +324,128 @@ describe('VelozTix Back-Office Admin, HITL & RegTech (/api/v1/admin/*)', () => {
       ascRes.body.items.map((i: any) => i.audit_trace_id),
       ['aud_sort_old', 'aud_sort_tie_1', 'aud_sort_tie_2']
     );
+  });
+
+  it('permite gestión global de organizadores, comisiones y eventos con RBAC fail-closed y sincronización Redis', async () => {
+    // 1. Listados iniciales (Zero PII)
+    const merchListRes = await request(app)
+      .get('/api/v1/admin/merchants')
+      .set('X-Admin-Token', adminToken);
+    assert.strictEqual(merchListRes.status, 200);
+    assert.strictEqual(merchListRes.body.pii_exposed, false);
+    assert.ok(merchListRes.body.items.length >= 2);
+
+    const evListRes = await request(app)
+      .get('/api/v1/admin/events')
+      .set('X-Admin-Token', adminToken);
+    assert.strictEqual(evListRes.status, 200);
+    assert.strictEqual(evListRes.body.pii_exposed, false);
+    assert.ok(evListRes.body.items.length >= 5);
+
+    // 2. Rol AUDITOR no puede crear organizadores, editar comisiones ni crear/editar eventos
+    const auditorCreateMerch = await request(app)
+      .post('/api/v1/admin/merchants')
+      .set('X-Admin-Token', adminToken)
+      .set('X-Admin-Role', 'AUDITOR')
+      .send({
+        name: 'Productora Bloqueada',
+        rif_masked: 'J-50000001',
+        bank_code: '0102',
+        phone_masked: '0414-***0001',
+      });
+    assert.strictEqual(auditorCreateMerch.status, 403);
+    assert.strictEqual(auditorCreateMerch.body.error_code, 'ADMIN_FORBIDDEN');
+
+    const auditorPatchComm = await request(app)
+      .patch('/api/v1/admin/merchants/MRC_UCAB_00129/commission')
+      .set('X-Admin-Token', adminToken)
+      .set('X-Admin-Role', 'AUDITOR')
+      .send({ commission_pct: 0.05 });
+    assert.strictEqual(auditorPatchComm.status, 403);
+
+    const auditorPatchEvent = await request(app)
+      .patch('/api/v1/admin/events/evt-cyberfest-26')
+      .set('X-Admin-Token', adminToken)
+      .set('X-Admin-Role', 'AUDITOR')
+      .send({ status: 'CLOSED' });
+    assert.strictEqual(auditorPatchEvent.status, 403);
+
+    // 3. Registrar nuevo organizador como SUPERADMIN y rechazar payload inseguro
+    const badMerchRes = await request(app)
+      .post('/api/v1/admin/merchants')
+      .set('X-Admin-Token', adminToken)
+      .send({
+        name: '=CMD() <script>',
+        rif_masked: 'J-50111222',
+        bank_code: '0102',
+        phone_masked: '0414-***9999',
+      });
+    assert.strictEqual(badMerchRes.status, 400);
+
+    const createMerchRes = await request(app)
+      .post('/api/v1/admin/merchants')
+      .set('X-Admin-Token', adminToken)
+      .send({
+        merchant_id: 'MRC_ADMIN_FEST',
+        name: 'Productora Campus Sur',
+        rif_masked: 'J-509876543',
+        bank_code: '0134',
+        phone_masked: '0424-***8877',
+        commission_pct: 0.05,
+        fixed_fee_usd: 0.25,
+      });
+    assert.strictEqual(createMerchRes.status, 201);
+    assert.strictEqual(createMerchRes.body.merchant.merchant_id, 'MRC_ADMIN_FEST');
+
+    // 4. Actualizar comisión del organizador y validar rechazo fuera de rango
+    const badCommRes = await request(app)
+      .patch('/api/v1/admin/merchants/MRC_ADMIN_FEST/commission')
+      .set('X-Admin-Token', adminToken)
+      .send({ commission_pct: 0.9, fixed_fee_usd: 0.5 });
+    assert.strictEqual(badCommRes.status, 400);
+    assert.strictEqual(badCommRes.body.error_code, 'INVALID_COMMISSION_CONFIG');
+
+    const patchCommRes = await request(app)
+      .patch('/api/v1/admin/merchants/MRC_ADMIN_FEST/commission')
+      .set('X-Admin-Token', adminToken)
+      .send({ commission_pct: 0.06, fixed_fee_usd: 0.5 });
+    assert.strictEqual(patchCommRes.status, 200);
+    assert.strictEqual(patchCommRes.body.merchant.commission_pct, 0.06);
+    assert.strictEqual(patchCommRes.body.merchant.fixed_fee_usd, 0.5);
+
+    const persistedMerch = container.merchantRepo.findById('MRC_ADMIN_FEST');
+    assert.ok(persistedMerch);
+    assert.strictEqual(persistedMerch.commission_pct, 0.06);
+    assert.strictEqual(persistedMerch.fixed_fee_usd, 0.5);
+
+    // 5. Crear evento global e inicializar inventario en Redis + editarlo con PATCH
+    const createEventRes = await request(app)
+      .post('/api/v1/admin/events')
+      .set('X-Admin-Token', adminToken)
+      .send({
+        event_id: 'evt_admin_global_01',
+        merchant_id: 'MRC_ADMIN_FEST',
+        event_name: 'Concierto Sinfónico UCAB',
+        ticket_price_bs: 620,
+        total_stock: 150,
+        event_date: '2026-12-22',
+      });
+    assert.strictEqual(createEventRes.status, 201);
+    assert.strictEqual(createEventRes.body.event.available_stock, 150);
+    assert.strictEqual(container.redis.getStock('evt_admin_global_01')?.availableStock, 150);
+
+    const patchEventRes = await request(app)
+      .patch('/api/v1/admin/events/evt_admin_global_01')
+      .set('X-Admin-Token', adminToken)
+      .send({
+        ticket_price_bs: 700,
+        total_stock: 220,
+        status: 'SOLD_OUT',
+      });
+    assert.strictEqual(patchEventRes.status, 200);
+    assert.strictEqual(patchEventRes.body.event.ticket_price_bs, 700);
+    assert.strictEqual(patchEventRes.body.event.total_stock, 220);
+    assert.strictEqual(patchEventRes.body.event.status, 'SOLD_OUT');
+    assert.strictEqual(container.redis.getStock('evt_admin_global_01')?.availableStock, 220);
   });
 });

@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useState } from 'react';
 import {
   Activity,
   AlertTriangle,
+  Building2,
+  CalendarPlus,
   CheckCircle2,
   Cpu,
   Download,
@@ -10,17 +12,26 @@ import {
   Lock,
   LogOut,
   RefreshCw,
+  Save,
   ScrollText,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   UserCheck,
   XCircle,
 } from 'lucide-react';
 
-type AdminTab = 'overview' | 'audit' | 'ai' | 'hitl' | 'regtech';
+type AdminTab =
+  | 'overview'
+  | 'management'
+  | 'audit'
+  | 'ai'
+  | 'hitl'
+  | 'regtech';
 
 interface OverviewData {
   total_events: number;
+  total_merchants?: number;
   total_stock_capacity: number;
   orders_total: number;
   orders_by_status: Record<string, number>;
@@ -31,6 +42,39 @@ interface OverviewData {
   total_commissions_usd_est: number;
   bcv_rate_bs: number;
   commission_model: string;
+}
+
+interface AdminMerchantItem {
+  merchant_id: string;
+  name: string;
+  rif_masked: string;
+  bank_code: string;
+  phone_masked: string;
+  account_masked: string;
+  commission_pct: number;
+  fixed_fee_usd: number;
+  created_at: string;
+  events_count: number;
+  orders_count: number;
+  total_gross_bs: number;
+  total_commissions_bs: number;
+}
+
+interface AdminEventItem {
+  event_id: string;
+  merchant_id: string;
+  merchant_name: string;
+  event_name: string;
+  ticket_price_bs: number;
+  ticket_price_usd_est: number;
+  total_stock: number;
+  available_stock: number;
+  reserved_stock: number;
+  sold_stock: number;
+  status: 'ACTIVE' | 'SOLD_OUT' | 'CLOSED';
+  event_date: string;
+  commission_pct: number;
+  fixed_fee_usd: number;
 }
 
 interface AuditItem {
@@ -160,6 +204,38 @@ export default function AdminApp() {
   const [regTechReport, setRegTechReport] = useState<RegTechReportData | null>(null);
   const [downloadMsg, setDownloadMsg] = useState<string | null>(null);
 
+  const [merchants, setMerchants] = useState<AdminMerchantItem[]>([]);
+  const [events, setEvents] = useState<AdminEventItem[]>([]);
+  const [mgmtSuccess, setMgmtSuccess] = useState<string | null>(null);
+  const [commissionDrafts, setCommissionDrafts] = useState<
+    Record<string, { pctDisplay: string; fixedUsd: string }>
+  >({});
+  const [eventDrafts, setEventDrafts] = useState<
+    Record<
+      string,
+      { ticketPriceBs: string; totalStock: string; status: 'ACTIVE' | 'SOLD_OUT' | 'CLOSED' }
+    >
+  >({});
+  const [savingMerchantId, setSavingMerchantId] = useState<string | null>(null);
+  const [savingEventId, setSavingEventId] = useState<string | null>(null);
+  const [creatingMerchant, setCreatingMerchant] = useState<boolean>(false);
+  const [creatingEvent, setCreatingEvent] = useState<boolean>(false);
+  const [newMerchantForm, setNewMerchantForm] = useState({
+    name: '',
+    rif_masked: '',
+    bank_code: '0102',
+    phone_masked: '',
+    commission_pct_display: '4.5',
+    fixed_fee_usd: '0.20',
+  });
+  const [newEventForm, setNewEventForm] = useState({
+    merchant_id: '',
+    event_name: '',
+    ticket_price_bs: '450',
+    total_stock: '200',
+    event_date: '2026-12-20',
+  });
+
   const adminFetch = useCallback(
     async (path: string, tokenOverride?: string, init?: RequestInit) => {
       const token = tokenOverride ?? adminToken;
@@ -193,6 +269,46 @@ export default function AdminApp() {
         if (tab === 'overview') {
           const res = await adminFetch('/api/v1/admin/overview', token);
           setOverview((await res.json()) as OverviewData);
+        } else if (tab === 'management') {
+          const [merchRes, evRes] = await Promise.all([
+            adminFetch('/api/v1/admin/merchants', token),
+            adminFetch('/api/v1/admin/events', token),
+          ]);
+          const merchJson = (await merchRes.json()) as { items: AdminMerchantItem[] };
+          const evJson = (await evRes.json()) as { items: AdminEventItem[] };
+          const loadedMerchants = merchJson.items || [];
+          const loadedEvents = evJson.items || [];
+
+          setMerchants(loadedMerchants);
+          setEvents(loadedEvents);
+
+          const nextCommDrafts: Record<string, { pctDisplay: string; fixedUsd: string }> = {};
+          for (const m of loadedMerchants) {
+            nextCommDrafts[m.merchant_id] = {
+              pctDisplay: (m.commission_pct * 100).toFixed(2),
+              fixedUsd: m.fixed_fee_usd.toFixed(2),
+            };
+          }
+          setCommissionDrafts(nextCommDrafts);
+
+          const nextEventDrafts: Record<
+            string,
+            { ticketPriceBs: string; totalStock: string; status: 'ACTIVE' | 'SOLD_OUT' | 'CLOSED' }
+          > = {};
+          for (const ev of loadedEvents) {
+            nextEventDrafts[ev.event_id] = {
+              ticketPriceBs: String(ev.ticket_price_bs),
+              totalStock: String(ev.total_stock),
+              status: ev.status,
+            };
+          }
+          setEventDrafts(nextEventDrafts);
+
+          if (loadedMerchants.length > 0) {
+            setNewEventForm((prev) =>
+              prev.merchant_id ? prev : { ...prev, merchant_id: loadedMerchants[0].merchant_id }
+            );
+          }
         } else if (tab === 'audit') {
           const params = new URLSearchParams({
             page: String(auditPage),
@@ -271,11 +387,140 @@ export default function AdminApp() {
   const handleLogout = () => {
     setAdminToken('');
     setOverview(null);
+    setMerchants([]);
+    setEvents([]);
+    setMgmtSuccess(null);
+    setCommissionDrafts({});
+    setEventDrafts({});
     setAuditData(null);
     setAiGov(null);
     setHitlItems([]);
     setRegTechReport(null);
     setAuthError(null);
+  };
+
+  const handleSaveCommission = async (merchantId: string) => {
+    const draft = commissionDrafts[merchantId];
+    if (!draft) return;
+    setSavingMerchantId(merchantId);
+    setOpError(null);
+    setMgmtSuccess(null);
+    try {
+      const pctDecimal = Number(draft.pctDisplay) / 100;
+      const fixedUsd = Number(draft.fixedUsd);
+      await adminFetch(
+        `/api/v1/admin/merchants/${encodeURIComponent(merchantId)}/commission`,
+        undefined,
+        {
+          method: 'PATCH',
+          body: JSON.stringify({
+            commission_pct: pctDecimal,
+            fixed_fee_usd: fixedUsd,
+          }),
+        }
+      );
+      setMgmtSuccess(`Comisión actualizada para ${merchantId}.`);
+      await loadTabData('management');
+    } catch (err) {
+      setOpError(
+        err instanceof Error ? err.message : 'No se pudo actualizar la comisión.'
+      );
+    } finally {
+      setSavingMerchantId(null);
+    }
+  };
+
+  const handleCreateMerchant = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreatingMerchant(true);
+    setOpError(null);
+    setMgmtSuccess(null);
+    try {
+      const res = await adminFetch('/api/v1/admin/merchants', undefined, {
+        method: 'POST',
+        body: JSON.stringify({
+          name: newMerchantForm.name,
+          rif_masked: newMerchantForm.rif_masked,
+          bank_code: newMerchantForm.bank_code,
+          phone_masked: newMerchantForm.phone_masked,
+          commission_pct: Number(newMerchantForm.commission_pct_display) / 100,
+          fixed_fee_usd: Number(newMerchantForm.fixed_fee_usd),
+        }),
+      });
+      const json = (await res.json()) as { merchant: { merchant_id: string; name: string } };
+      setMgmtSuccess(
+        `Organizador registrado: ${json.merchant.name} (${json.merchant.merchant_id}).`
+      );
+      setNewMerchantForm({
+        name: '',
+        rif_masked: '',
+        bank_code: '0102',
+        phone_masked: '',
+        commission_pct_display: '4.5',
+        fixed_fee_usd: '0.20',
+      });
+      await loadTabData('management');
+    } catch (err) {
+      setOpError(
+        err instanceof Error ? err.message : 'No se pudo registrar el organizador.'
+      );
+    } finally {
+      setCreatingMerchant(false);
+    }
+  };
+
+  const handleSaveEvent = async (eventId: string) => {
+    const draft = eventDrafts[eventId];
+    if (!draft) return;
+    setSavingEventId(eventId);
+    setOpError(null);
+    setMgmtSuccess(null);
+    try {
+      await adminFetch(`/api/v1/admin/events/${encodeURIComponent(eventId)}`, undefined, {
+        method: 'PATCH',
+        body: JSON.stringify({
+          ticket_price_bs: Number(draft.ticketPriceBs),
+          total_stock: Number(draft.totalStock),
+          status: draft.status,
+        }),
+      });
+      setMgmtSuccess(`Evento ${eventId} actualizado y sincronizado en caché.`);
+      await loadTabData('management');
+    } catch (err) {
+      setOpError(err instanceof Error ? err.message : 'No se pudo actualizar el evento.');
+    } finally {
+      setSavingEventId(null);
+    }
+  };
+
+  const handleCreateEvent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setCreatingEvent(true);
+    setOpError(null);
+    setMgmtSuccess(null);
+    try {
+      const res = await adminFetch('/api/v1/admin/events', undefined, {
+        method: 'POST',
+        body: JSON.stringify({
+          merchant_id: newEventForm.merchant_id,
+          event_name: newEventForm.event_name,
+          ticket_price_bs: Number(newEventForm.ticket_price_bs),
+          total_stock: Number(newEventForm.total_stock),
+          event_date: newEventForm.event_date,
+        }),
+      });
+      const json = (await res.json()) as { event: { event_id: string; event_name: string } };
+      setMgmtSuccess(`Evento global creado: ${json.event.event_name} (${json.event.event_id}).`);
+      setNewEventForm((prev) => ({
+        ...prev,
+        event_name: '',
+      }));
+      await loadTabData('management');
+    } catch (err) {
+      setOpError(err instanceof Error ? err.message : 'No se pudo crear el evento.');
+    } finally {
+      setCreatingEvent(false);
+    }
   };
 
   const handleHitlDecision = async (
@@ -424,6 +669,11 @@ export default function AdminApp() {
     icon: React.ReactNode;
   }> = [
     { id: 'overview', label: 'Resumen global', icon: <Activity className="h-4 w-4" /> },
+    {
+      id: 'management',
+      label: 'Eventos y Comisiones',
+      icon: <SlidersHorizontal className="h-4 w-4" />,
+    },
     { id: 'audit', label: 'Visor AUDIT_LEDGER', icon: <ScrollText className="h-4 w-4" /> },
     { id: 'ai', label: 'Salud IA y Circuit Breaker', icon: <Cpu className="h-4 w-4" /> },
     { id: 'hitl', label: 'Revisión HITL', icon: <UserCheck className="h-4 w-4" /> },
@@ -574,6 +824,355 @@ export default function AdminApp() {
                   </div>
                 ))}
               </div>
+            </div>
+          </section>
+        )}
+
+        {/* 1B. Gestión Global de Eventos, Organizadores y Comisiones */}
+        {activeTab === 'management' && (
+          <section className="space-y-6">
+            {mgmtSuccess && (
+              <div
+                role="status"
+                className="rounded-xl border border-emerald-500/40 bg-emerald-950/35 px-4 py-3 text-xs font-medium text-emerald-200"
+              >
+                {mgmtSuccess}
+              </div>
+            )}
+
+            {/* Organizadores y Comisiones */}
+            <div className="space-y-4 rounded-2xl border border-slate-800 bg-[#0d1320] p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Building2 className="h-4 w-4 text-cyan-400" />
+                  <h2 className="text-sm font-semibold text-white">
+                    Organizadores y Configuración de Comisiones ({merchants.length})
+                  </h2>
+                </div>
+                <span className="text-xs text-slate-400">
+                  Zero PII · Tarifas aplicadas en OrderService
+                </span>
+              </div>
+
+              <div className="overflow-x-auto rounded-xl border border-slate-800 bg-[#070a10]">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-800 bg-[#0a0f1a] text-slate-400">
+                    <tr>
+                      <th className="px-4 py-3 font-semibold">Organizador / ID</th>
+                      <th className="px-4 py-3 font-semibold">RIF / Banco</th>
+                      <th className="px-4 py-3 font-semibold">Eventos / Órdenes</th>
+                      <th className="px-4 py-3 font-semibold">Comisión (%)</th>
+                      <th className="px-4 py-3 font-semibold">Tarifa Fija (USD)</th>
+                      <th className="px-4 py-3 font-semibold">Acción</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {merchants.map((m) => {
+                      const draft = commissionDrafts[m.merchant_id] ?? {
+                        pctDisplay: (m.commission_pct * 100).toFixed(2),
+                        fixedUsd: m.fixed_fee_usd.toFixed(2),
+                      };
+                      return (
+                        <tr key={m.merchant_id} className="hover:bg-slate-900/40">
+                          <td className="px-4 py-3">
+                            <p className="font-semibold text-white">{m.name}</p>
+                            <p className="font-mono text-[11px] text-cyan-300">
+                              {m.merchant_id}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3 tabular-nums text-slate-300">
+                            {m.rif_masked} · Bco {m.bank_code}
+                          </td>
+                          <td className="px-4 py-3 tabular-nums text-slate-300">
+                            {m.events_count} ev · {m.orders_count} órd
+                          </td>
+                          <td className="px-4 py-3">
+                            <input
+                              type="number"
+                              step="0.1"
+                              min="0"
+                              max="30"
+                              aria-label={`Porcentaje comisión ${m.merchant_id}`}
+                              value={draft.pctDisplay}
+                              onChange={(e) =>
+                                setCommissionDrafts((prev) => ({
+                                  ...prev,
+                                  [m.merchant_id]: { ...draft, pctDisplay: e.target.value },
+                                }))
+                              }
+                              className="w-24 rounded-lg border border-slate-700 bg-[#0d1320] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-cyan-400 focus:outline-none"
+                            />
+                          </td>
+                          <td className="px-4 py-3">
+                            <input
+                              type="number"
+                              step="0.05"
+                              min="0"
+                              max="25"
+                              aria-label={`Tarifa fija USD ${m.merchant_id}`}
+                              value={draft.fixedUsd}
+                              onChange={(e) =>
+                                setCommissionDrafts((prev) => ({
+                                  ...prev,
+                                  [m.merchant_id]: { ...draft, fixedUsd: e.target.value },
+                                }))
+                              }
+                              className="w-24 rounded-lg border border-slate-700 bg-[#0d1320] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-cyan-400 focus:outline-none"
+                            />
+                          </td>
+                          <td className="px-4 py-3">
+                            <button
+                              type="button"
+                              disabled={savingMerchantId === m.merchant_id}
+                              onClick={() => void handleSaveCommission(m.merchant_id)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                            >
+                              <Save className="h-3.5 w-3.5" />
+                              <span>Guardar</span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <form
+                onSubmit={handleCreateMerchant}
+                className="grid grid-cols-1 gap-3 rounded-xl border border-slate-800 bg-[#070a10] p-4 sm:grid-cols-6"
+              >
+                <input
+                  type="text"
+                  required
+                  placeholder="Nombre organizador"
+                  value={newMerchantForm.name}
+                  onChange={(e) =>
+                    setNewMerchantForm((p) => ({ ...p, name: e.target.value }))
+                  }
+                  className="rounded-lg border border-slate-700 bg-[#0d1320] px-3 py-2 text-xs text-white placeholder-slate-500 sm:col-span-2"
+                />
+                <input
+                  type="text"
+                  required
+                  placeholder="RIF (ej. J-509988776)"
+                  value={newMerchantForm.rif_masked}
+                  onChange={(e) =>
+                    setNewMerchantForm((p) => ({ ...p, rif_masked: e.target.value }))
+                  }
+                  className="rounded-lg border border-slate-700 bg-[#0d1320] px-3 py-2 text-xs text-white placeholder-slate-500"
+                />
+                <input
+                  type="text"
+                  required
+                  maxLength={4}
+                  placeholder="Banco (0102)"
+                  value={newMerchantForm.bank_code}
+                  onChange={(e) =>
+                    setNewMerchantForm((p) => ({ ...p, bank_code: e.target.value }))
+                  }
+                  className="rounded-lg border border-slate-700 bg-[#0d1320] px-3 py-2 text-xs text-white placeholder-slate-500"
+                />
+                <input
+                  type="text"
+                  required
+                  placeholder="Teléf. (0414-***1234)"
+                  value={newMerchantForm.phone_masked}
+                  onChange={(e) =>
+                    setNewMerchantForm((p) => ({ ...p, phone_masked: e.target.value }))
+                  }
+                  className="rounded-lg border border-slate-700 bg-[#0d1320] px-3 py-2 text-xs text-white placeholder-slate-500"
+                />
+                <button
+                  type="submit"
+                  disabled={creatingMerchant}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                >
+                  <Building2 className="h-3.5 w-3.5" />
+                  <span>{creatingMerchant ? 'Creando...' : 'Alta organizador'}</span>
+                </button>
+              </form>
+            </div>
+
+            {/* Gestión Global de Eventos */}
+            <div className="space-y-4 rounded-2xl border border-slate-800 bg-[#0d1320] p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <CalendarPlus className="h-4 w-4 text-emerald-400" />
+                  <h2 className="text-sm font-semibold text-white">
+                    Catálogo Global de Eventos y Aforo ({events.length})
+                  </h2>
+                </div>
+                <span className="text-xs text-slate-400">
+                  Sincronizado en tiempo real con Redis TTL 300s
+                </span>
+              </div>
+
+              <div className="overflow-x-auto rounded-xl border border-slate-800 bg-[#070a10]">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-800 bg-[#0a0f1a] text-slate-400">
+                    <tr>
+                      <th className="px-4 py-3 font-semibold">Evento / Organizador</th>
+                      <th className="px-4 py-3 font-semibold">Fecha</th>
+                      <th className="px-4 py-3 font-semibold">Disp / Vend</th>
+                      <th className="px-4 py-3 font-semibold">Precio (Bs.)</th>
+                      <th className="px-4 py-3 font-semibold">Aforo Total</th>
+                      <th className="px-4 py-3 font-semibold">Estado</th>
+                      <th className="px-4 py-3 font-semibold">Acción</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-800/70">
+                    {events.map((ev) => {
+                      const draft = eventDrafts[ev.event_id] ?? {
+                        ticketPriceBs: String(ev.ticket_price_bs),
+                        totalStock: String(ev.total_stock),
+                        status: ev.status,
+                      };
+                      return (
+                        <tr key={ev.event_id} className="hover:bg-slate-900/40">
+                          <td className="px-4 py-3">
+                            <p className="font-semibold text-white">{ev.event_name}</p>
+                            <p className="font-mono text-[11px] text-slate-400">
+                              {ev.event_id} · {ev.merchant_name}
+                            </p>
+                          </td>
+                          <td className="px-4 py-3 tabular-nums text-slate-300">
+                            {ev.event_date}
+                          </td>
+                          <td className="px-4 py-3 tabular-nums text-slate-300">
+                            {ev.available_stock} disp / {ev.sold_stock} vend
+                          </td>
+                          <td className="px-4 py-3">
+                            <input
+                              type="number"
+                              step="0.01"
+                              min="1"
+                              aria-label={`Precio Bs ${ev.event_id}`}
+                              value={draft.ticketPriceBs}
+                              onChange={(e) =>
+                                setEventDrafts((prev) => ({
+                                  ...prev,
+                                  [ev.event_id]: { ...draft, ticketPriceBs: e.target.value },
+                                }))
+                              }
+                              className="w-24 rounded-lg border border-slate-700 bg-[#0d1320] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-cyan-400 focus:outline-none"
+                            />
+                          </td>
+                          <td className="px-4 py-3">
+                            <input
+                              type="number"
+                              step="1"
+                              min="1"
+                              aria-label={`Aforo total ${ev.event_id}`}
+                              value={draft.totalStock}
+                              onChange={(e) =>
+                                setEventDrafts((prev) => ({
+                                  ...prev,
+                                  [ev.event_id]: { ...draft, totalStock: e.target.value },
+                                }))
+                              }
+                              className="w-24 rounded-lg border border-slate-700 bg-[#0d1320] px-2.5 py-1.5 text-xs tabular-nums text-white focus:border-cyan-400 focus:outline-none"
+                            />
+                          </td>
+                          <td className="px-4 py-3">
+                            <select
+                              aria-label={`Estado ${ev.event_id}`}
+                              value={draft.status}
+                              onChange={(e) =>
+                                setEventDrafts((prev) => ({
+                                  ...prev,
+                                  [ev.event_id]: {
+                                    ...draft,
+                                    status: e.target.value as 'ACTIVE' | 'SOLD_OUT' | 'CLOSED',
+                                  },
+                                }))
+                              }
+                              className="rounded-lg border border-slate-700 bg-[#0d1320] px-2.5 py-1.5 text-xs text-white focus:border-cyan-400 focus:outline-none"
+                            >
+                              <option value="ACTIVE">ACTIVE</option>
+                              <option value="SOLD_OUT">SOLD_OUT</option>
+                              <option value="CLOSED">CLOSED</option>
+                            </select>
+                          </td>
+                          <td className="px-4 py-3">
+                            <button
+                              type="button"
+                              disabled={savingEventId === ev.event_id}
+                              onClick={() => void handleSaveEvent(ev.event_id)}
+                              className="inline-flex items-center gap-1 rounded-lg bg-cyan-500 px-3 py-1.5 text-xs font-semibold text-slate-950 hover:bg-cyan-400 disabled:opacity-50"
+                            >
+                              <Save className="h-3.5 w-3.5" />
+                              <span>Guardar</span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              <form
+                onSubmit={handleCreateEvent}
+                className="grid grid-cols-1 gap-3 rounded-xl border border-slate-800 bg-[#070a10] p-4 sm:grid-cols-6"
+              >
+                <select
+                  aria-label="Organizador del nuevo evento"
+                  required
+                  value={newEventForm.merchant_id}
+                  onChange={(e) =>
+                    setNewEventForm((p) => ({ ...p, merchant_id: e.target.value }))
+                  }
+                  className="rounded-lg border border-slate-700 bg-[#0d1320] px-3 py-2 text-xs text-white"
+                >
+                  {merchants.map((m) => (
+                    <option key={m.merchant_id} value={m.merchant_id}>
+                      {m.name}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  required
+                  placeholder="Nombre del evento"
+                  value={newEventForm.event_name}
+                  onChange={(e) =>
+                    setNewEventForm((p) => ({ ...p, event_name: e.target.value }))
+                  }
+                  className="rounded-lg border border-slate-700 bg-[#0d1320] px-3 py-2 text-xs text-white placeholder-slate-500 sm:col-span-2"
+                />
+                <input
+                  type="number"
+                  required
+                  step="0.01"
+                  min="1"
+                  placeholder="Precio Bs."
+                  value={newEventForm.ticket_price_bs}
+                  onChange={(e) =>
+                    setNewEventForm((p) => ({ ...p, ticket_price_bs: e.target.value }))
+                  }
+                  className="rounded-lg border border-slate-700 bg-[#0d1320] px-3 py-2 text-xs text-white"
+                />
+                <input
+                  type="number"
+                  required
+                  min="1"
+                  placeholder="Aforo"
+                  value={newEventForm.total_stock}
+                  onChange={(e) =>
+                    setNewEventForm((p) => ({ ...p, total_stock: e.target.value }))
+                  }
+                  className="rounded-lg border border-slate-700 bg-[#0d1320] px-3 py-2 text-xs text-white"
+                />
+                <button
+                  type="submit"
+                  disabled={creatingEvent || !newEventForm.merchant_id}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-500 px-3 py-2 text-xs font-semibold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                >
+                  <CalendarPlus className="h-3.5 w-3.5" />
+                  <span>{creatingEvent ? 'Creando...' : 'Crear evento'}</span>
+                </button>
+              </form>
             </div>
           </section>
         )}

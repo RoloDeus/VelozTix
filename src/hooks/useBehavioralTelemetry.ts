@@ -2,9 +2,18 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { BehavioralTelemetryVector } from '../types/veloztix';
 import { generateDeviceFingerprint } from '../utils/privacyCrypto';
 
-export type TelemetryFieldName = 'full_name';
+export type TelemetryFieldName = 'full_name' | 'cedula' | 'phone' | 'email';
 
 export type SuspiciousFieldsState = Record<TelemetryFieldName, boolean>;
+
+function createEmptySuspiciousFields(): SuspiciousFieldsState {
+  return {
+    full_name: false,
+    cedula: false,
+    phone: false,
+    email: false,
+  };
+}
 
 interface FieldBehaviorTracker {
   firstFocusAt: number | null;
@@ -33,6 +42,15 @@ function createFieldTracker(): FieldBehaviorTracker {
     lastValueLength: 0,
     awaitingManualReentry: false,
     manualReentryKeystrokes: 0,
+  };
+}
+
+function createEmptyFieldTrackers(): Record<TelemetryFieldName, FieldBehaviorTracker> {
+  return {
+    full_name: createFieldTracker(),
+    cedula: createFieldTracker(),
+    phone: createFieldTracker(),
+    email: createFieldTracker(),
   };
 }
 
@@ -81,12 +99,12 @@ export function useBehavioralTelemetry(): UseBehavioralTelemetryReturn {
   const pointerEventsCountRef = useRef<number>(0);
   const interactionSpeedRef = useRef<number>(0);
 
-  const [suspiciousFields, setSuspiciousFields] = useState<SuspiciousFieldsState>({
-    full_name: false,
-  });
-  const fieldTrackersRef = useRef<Record<TelemetryFieldName, FieldBehaviorTracker>>({
-    full_name: createFieldTracker(),
-  });
+  const [suspiciousFields, setSuspiciousFields] = useState<SuspiciousFieldsState>(
+    createEmptySuspiciousFields
+  );
+  const fieldTrackersRef = useRef<Record<TelemetryFieldName, FieldBehaviorTracker>>(
+    createEmptyFieldTrackers()
+  );
 
   const lastActiveTickRef = useRef<number>(performance.now());
   const lastTabSwitchTimeRef = useRef<number>(0);
@@ -446,10 +464,8 @@ export function useBehavioralTelemetry(): UseBehavioralTelemetryReturn {
     keystrokesCountRef.current = 0;
     backspaceCorrectionsRef.current = 0;
     pointerPathRef.current = [];
-    fieldTrackersRef.current = {
-      full_name: createFieldTracker(),
-    };
-    setSuspiciousFields({ full_name: false });
+    fieldTrackersRef.current = createEmptyFieldTrackers();
+    setSuspiciousFields(createEmptySuspiciousFields());
   }, []);
 
   return {
