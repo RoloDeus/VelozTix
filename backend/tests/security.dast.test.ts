@@ -541,6 +541,32 @@ describe('VelozTix Security DAST Suite - Controles Dinámicos HTTP (Equipo 3)', 
         okRes.headers.get('access-control-allow-origin'),
         'http://localhost:5174'
       );
+
+      // 6. Exportación RegTech CSV en vivo: 200 OK, marca sandbox InstaWeb y sello SHA-256 íntegro
+      const regtechCsvRes = await fetch(
+        `${baseUrl}/api/v1/admin/regtech/report?format=csv`,
+        {
+          headers: {
+            Origin: 'http://localhost:5174',
+            'X-Admin-Token': adminToken,
+          },
+        }
+      );
+      assert.strictEqual(regtechCsvRes.status, 200);
+      assert.match(regtechCsvRes.headers.get('content-type') || '', /text\/csv/i);
+      assert.strictEqual(
+        regtechCsvRes.headers.get('x-gateway-mode'),
+        '[SIMULADO - SANDBOX ACADÉMICO INSTAPAGO / INSTAWEB]'
+      );
+      const csvText = await regtechCsvRes.text();
+      const expectedSha256 = crypto
+        .createHash('sha256')
+        .update(csvText, 'utf8')
+        .digest('hex');
+      assert.strictEqual(
+        regtechCsvRes.headers.get('x-report-sha256'),
+        expectedSha256
+      );
     }
   });
 });

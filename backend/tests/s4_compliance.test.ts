@@ -61,13 +61,37 @@ describe('VelozTix Sesión 4 (Entrega 4) — Cumplimiento RBAC Admin, RegTech, I
     assert.strictEqual(noTokenRes.body.error_code, 'ADMIN_UNAUTHORIZED');
     assert.ok(noTokenRes.body.correlation_id);
 
-    // b) X-Admin-Token inválido / malformado -> 401 con correlation_id
+    // b) X-Admin-Token inválido de distinta longitud y de igual longitud (timingSafeEqual) -> 401 con correlation_id
     const badTokenRes = await request(app)
       .get('/api/v1/admin/ai-governance')
       .set('X-Admin-Token', 'malformed-token-!@#');
     assert.strictEqual(badTokenRes.status, 401);
     assert.strictEqual(badTokenRes.body.error_code, 'ADMIN_UNAUTHORIZED');
     assert.ok(badTokenRes.body.correlation_id);
+
+    const sameLengthWrongToken =
+      adminToken.slice(0, -1) + (adminToken.endsWith('a') ? 'b' : 'a');
+    const sameLenRes = await request(app)
+      .get('/api/v1/admin/overview')
+      .set('X-Admin-Token', sameLengthWrongToken);
+    assert.strictEqual(sameLenRes.status, 401);
+    assert.strictEqual(sameLenRes.body.error_code, 'ADMIN_UNAUTHORIZED');
+    assert.ok(sameLenRes.body.correlation_id);
+
+    // b2) Fail-closed: instancia sin adminInternalToken configurado debe rechazar siempre con 401
+    const unconfiguredContainer = createContainer(
+      db,
+      { ...testConfig, adminInternalToken: '' },
+      clock,
+      { startAutoSweep: false }
+    );
+    const unconfiguredApp = createApp(unconfiguredContainer);
+    const failClosedRes = await request(unconfiguredApp)
+      .get('/api/v1/admin/overview')
+      .set('X-Admin-Token', adminToken);
+    assert.strictEqual(failClosedRes.status, 401);
+    assert.strictEqual(failClosedRes.body.error_code, 'ADMIN_UNAUTHORIZED');
+    assert.ok(failClosedRes.body.correlation_id);
 
     // c) Rol no autorizado (AUDITOR) en operación privilegiada HITL -> 403 Forbidden
     const forbiddenRes = await request(app)
