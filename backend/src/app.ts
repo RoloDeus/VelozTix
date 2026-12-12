@@ -32,6 +32,13 @@ const DEFAULT_ALLOWED_ORIGINS = [
   'http://127.0.0.1:8000',
 ];
 
+const DEFAULT_ADMIN_ALLOWED_ORIGINS = [
+  'http://localhost:5174',
+  'http://127.0.0.1:5174',
+  'http://localhost:4174',
+  'http://127.0.0.1:4174',
+];
+
 export interface CreateAppOptions {
   /**
    * Permite activar o personalizar explícitamente el Rate Limiting en pruebas AppSec
@@ -57,43 +64,71 @@ export function createApp(
   app.disable('x-powered-by');
   app.use(securityHeadersMiddleware);
 
-  // 1. Restricted CORS Middleware
+  // 1. Restricted CORS Middleware (aislamiento estricto de plano Admin :5174 frente a portal comprador :5173)
   const allowedOrigins = new Set(
     container.config.corsOrigins && container.config.corsOrigins.length > 0
       ? container.config.corsOrigins
       : DEFAULT_ALLOWED_ORIGINS
   );
 
-  app.use(
-    cors({
-      origin(origin, callback) {
-        if (!origin || allowedOrigins.has(origin)) {
-          callback(null, true);
-          return;
-        }
-        callback(null, false);
-      },
-      methods: ['GET', 'POST', 'OPTIONS'],
-      allowedHeaders: [
-        'Content-Type',
-        'Authorization',
-        'X-VelozTix-API-Key',
-        'X-Admin-Token',
-        'X-Admin-Role',
-        'Cache-Control',
-        'Pragma',
-        'Expires',
-        'Idempotency-Key',
-        'X-Idempotency-Key',
-        'X-Signature',
-        'X-Request-Timestamp',
-        'X-Nonce',
-        'X-Client-Signature',
-        'X-Correlation-ID',
-      ],
-      exposedHeaders: ['X-Report-SHA256'],
-    })
+  const adminAllowedOrigins = new Set(
+    container.config.adminAllowedOrigins &&
+      container.config.adminAllowedOrigins.length > 0
+      ? container.config.adminAllowedOrigins
+      : DEFAULT_ADMIN_ALLOWED_ORIGINS
   );
+
+  const corsAllowedHeaders = [
+    'Content-Type',
+    'Authorization',
+    'X-VelozTix-API-Key',
+    'X-Admin-Token',
+    'X-Admin-Role',
+    'Cache-Control',
+    'Pragma',
+    'Expires',
+    'Idempotency-Key',
+    'X-Idempotency-Key',
+    'X-Signature',
+    'X-Request-Timestamp',
+    'X-Nonce',
+    'X-Client-Signature',
+    'X-Correlation-ID',
+  ];
+
+  const publicCorsMiddleware = cors({
+    origin(origin, callback) {
+      if (!origin || allowedOrigins.has(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(null, false);
+    },
+    methods: ['GET', 'POST', 'OPTIONS'],
+    allowedHeaders: corsAllowedHeaders,
+    exposedHeaders: ['X-Report-SHA256'],
+  });
+
+  const adminCorsMiddleware = cors({
+    origin(origin, callback) {
+      if (!origin || adminAllowedOrigins.has(origin)) {
+        callback(null, true);
+        return;
+      }
+      callback(null, false);
+    },
+    methods: ['GET', 'POST', 'OPTIONS'],
+    allowedHeaders: corsAllowedHeaders,
+    exposedHeaders: ['X-Report-SHA256'],
+  });
+
+  app.use((req, res, next) => {
+    if (req.path === '/api/v1/admin' || req.path.startsWith('/api/v1/admin/')) {
+      adminCorsMiddleware(req, res, next);
+      return;
+    }
+    publicCorsMiddleware(req, res, next);
+  });
 
   // 2. Directiva Operativa 1: Configure express.json with verify to capture intact rawBody
   app.use(
@@ -143,6 +178,15 @@ export function createApp(
     keyPrefix: 'webhooks_pago_movil',
   });
 
+  const adminRateLimitMax = Number(process.env.RATE_LIMIT_ADMIN_MAX) || 120;
+
+  const adminRateLimiter = createIpRateLimiter({
+    windowMs: rateLimitWindowMs,
+    maxRequests: adminRateLimitMax,
+    disabled: isRateLimitDisabled,
+    keyPrefix: 'admin_console',
+  });
+
   const resendEmailRateLimiter = createIpRateLimiter({
     windowMs: rateLimitWindowMs,
     maxRequests: resendEmailRateLimitMax,
@@ -161,6 +205,7 @@ export function createApp(
   app.post('/api/v1/orders/:order_id/resend-email', resendEmailRateLimiter);
   app.post('/api/v1/webhooks/pago-movil', webhookRateLimiter);
   app.post('/api/v1/merchant/tickets/scan', merchantScanRateLimiter);
+  app.use('/api/v1/admin', adminRateLimiter);
 
   const buildHealthPayload = () => ({
     status: 'OK',

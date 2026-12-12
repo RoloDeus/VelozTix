@@ -9,6 +9,16 @@ function safeAdminTokenMatch(provided: string, expected: string): boolean {
   return crypto.timingSafeEqual(a, b);
 }
 
+function logFailedAdminAttempt(
+  req: Request,
+  reason: 'unconfigured_token' | 'missing_token' | 'invalid_token'
+): void {
+  const correlationId = req.correlationId || 'unknown';
+  console.warn(
+    `[AdminAuth] Denied 401 correlation_id=${correlationId} method=${req.method} path=${req.originalUrl || req.path} reason=${reason}`
+  );
+}
+
 /**
  * Middleware de autenticación Fail-Closed para la Consola Admin (`/api/v1/admin/*`).
  * Valida estrictamente la cabecera `X-Admin-Token` en tiempo constante (`crypto.timingSafeEqual`).
@@ -16,9 +26,11 @@ function safeAdminTokenMatch(provided: string, expected: string): boolean {
 export function createAdminAuthMiddleware(expectedAdminToken: string) {
   return (req: Request, res: Response, next: NextFunction): void => {
     if (!expectedAdminToken || expectedAdminToken.trim().length === 0) {
+      logFailedAdminAttempt(req, 'unconfigured_token');
       res.status(401).json({
         error_code: 'ADMIN_UNAUTHORIZED',
         message: 'Cabecera X-Admin-Token requerida o inválida.',
+        correlation_id: req.correlationId,
       });
       return;
     }
@@ -33,9 +45,11 @@ export function createAdminAuthMiddleware(expectedAdminToken: string) {
       return;
     }
 
+    logFailedAdminAttempt(req, provided.length === 0 ? 'missing_token' : 'invalid_token');
     res.status(401).json({
       error_code: 'ADMIN_UNAUTHORIZED',
       message: 'Cabecera X-Admin-Token requerida o inválida.',
+      correlation_id: req.correlationId,
     });
   };
 }

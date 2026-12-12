@@ -18,6 +18,7 @@ describe('VelozTix Security DAST Suite - Controles Dinámicos HTTP (Equipo 3)', 
     process.env.WEBHOOK_HMAC_SECRET ||
     process.env.WEBHOOK_SECRET ||
     'dast_sandbox_webhook_hmac_secret_2026';
+  let adminToken = process.env.ADMIN_INTERNAL_TOKEN || '';
 
   before(async () => {
     if (process.env.DAST_TARGET_URL) {
@@ -47,7 +48,9 @@ describe('VelozTix Security DAST Suite - Controles Dinámicos HTTP (Equipo 3)', 
       dbPath: ':memory:',
       apiKey,
       bearerToken: 'dast_sandbox_bearer_token_2026',
+      adminInternalToken: adminToken || (adminToken = crypto.randomBytes(24).toString('hex')),
       corsOrigins: ['http://localhost:5173', 'http://127.0.0.1:5173'],
+      adminAllowedOrigins: ['http://localhost:5174', 'http://127.0.0.1:5174'],
     };
 
     const container = createContainer(db, dastConfig, clock, {
@@ -412,6 +415,7 @@ describe('VelozTix Security DAST Suite - Controles Dinámicos HTTP (Equipo 3)', 
       assert.strictEqual(rawText.includes('<img'), false);
       const parsed = JSON.parse(rawText);
       assert.strictEqual(parsed.error_code, 'INVALID_FULL_NAME');
+      assert.ok(parsed.correlation_id);
     }
 
     const eventsAfter = (await (await fetch(`${baseUrl}/api/v1/events`)).json()) as any[];
@@ -420,5 +424,85 @@ describe('VelozTix Security DAST Suite - Controles Dinámicos HTTP (Equipo 3)', 
 
     assert.strictEqual(targetAfter.available_stock, targetBefore.available_stock);
     assert.strictEqual(ordersAfter.length, ordersBefore.length);
+  });
+
+  it('DAST-09: Aplica RBAC fail-closed (401/403) y aislamiento estricto CORS (:5174 permitido vs :5173 bloqueado) en /api/v1/admin/*', async () => {
+    // 1. Sin X-Admin-Token -> 401 ADMIN_UNAUTHORIZED con correlation_id y sin stack trace
+    const noTokenRes = await fetch(`${baseUrl}/api/v1/admin/overview`);
+    assert.strictEqual(noTokenRes.status, 401);
+    const noTokenRaw = await noTokenRes.text();
+    assert.doesNotMatch(noTokenRaw, /SQLITE|stack|node_modules|at\s+\w+/i);
+    const noTokenJson = JSON.parse(noTokenRaw);
+    assert.strictEqual(noTokenJson.error_code, 'ADMIN_UNAUTHORIZED');
+    assert.ok(noTokenJson.correlation_id);
+
+    // 2. X-Admin-Token inválido -> 401 ADMIN_UNAUTHORIZED
+    const badTokenRes = await fetch(`${baseUrl}/api/v1/admin/overview`, {
+      headers: { 'X-Admin-Token': 'invalid-admin-token-dast' },
+    });
+    assert.strictEqual(badTokenRes.status, 401);
+    const badTokenJson = (await badTokenRes.json()) as { error_code: string };
+    assert.strictEqual(badTokenJson.error_code, 'ADMIN_UNAUTHORIZED');
+
+    // 3. Aislamiento CORS: portal comprador (:5173) bloqueado en preflight OPTIONS y GET
+    const buyerPreflight = await fetch(`${baseUrl}/api/v1/admin/overview`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'http://localhost:5173',
+        'Access-Control-Request-Method': 'GET',
+        'Access-Control-Request-Headers': 'X-Admin-Token',
+      },
+    });
+    assert.strictEqual(buyerPreflight.headers.get('access-control-allow-origin'), null);
+
+    const buyerGet = await fetch(`${baseUrl}/api/v1/admin/overview`, {
+      headers: { Origin: 'http://localhost:5173' },
+    });
+    assert.strictEqual(buyerGet.headers.get('access-control-allow-origin'), null);
+
+    // 4. Preflight CORS desde consola administrativa (:5174) -> permitido
+    const adminPreflight = await fetch(`${baseUrl}/api/v1/admin/overview`, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'http://localhost:5174',
+        'Access-Control-Request-Method': 'GET',
+        'Access-Control-Request-Headers': 'X-Admin-Token',
+      },
+    });
+    assert.strictEqual(
+      adminPreflight.headers.get('access-control-allow-origin'),
+      'http://localhost:5174'
+    );
+
+    // 5. Cuando el token efímero/sandbox es conocido en esta ejecución, verificar 403 AUDITOR y 200 SUPER_ADMIN
+    if (adminToken) {
+      const forbiddenRes = await fetch(`${baseUrl}/api/v1/admin/hitl/review`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Admin-Token': adminToken,
+          'X-Admin-Role': 'AUDITOR',
+        },
+        body: JSON.stringify({
+          session_id: 'ses_dast09',
+          decision: 'CONFIRMED_BOT',
+        }),
+      });
+      assert.strictEqual(forbiddenRes.status, 403);
+      const forbiddenJson = (await forbiddenRes.json()) as { error_code: string };
+      assert.strictEqual(forbiddenJson.error_code, 'ADMIN_FORBIDDEN');
+
+      const okRes = await fetch(`${baseUrl}/api/v1/admin/overview`, {
+        headers: {
+          Origin: 'http://localhost:5174',
+          'X-Admin-Token': adminToken,
+        },
+      });
+      assert.strictEqual(okRes.status, 200);
+      assert.strictEqual(
+        okRes.headers.get('access-control-allow-origin'),
+        'http://localhost:5174'
+      );
+    }
   });
 });

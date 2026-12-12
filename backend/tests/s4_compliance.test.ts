@@ -55,17 +55,19 @@ describe('VelozTix Sesión 4 (Entrega 4) — Cumplimiento RBAC Admin, RegTech, I
   // 1. RBAC y Fail-Closed + CORS Estricto en /api/v1/admin/*
   // ==========================================================================
   it('S4-01: RBAC fail-closed en /api/v1/admin/* (401 sin/con token inválido, 403 rol AUDITOR, 200 desde :5174 y CORS estricto)', async () => {
-    // a) Sin X-Admin-Token -> 401
+    // a) Sin X-Admin-Token -> 401 con correlation_id
     const noTokenRes = await request(app).get('/api/v1/admin/audit-ledger');
     assert.strictEqual(noTokenRes.status, 401);
     assert.strictEqual(noTokenRes.body.error_code, 'ADMIN_UNAUTHORIZED');
+    assert.ok(noTokenRes.body.correlation_id);
 
-    // b) X-Admin-Token inválido / malformado -> 401
+    // b) X-Admin-Token inválido / malformado -> 401 con correlation_id
     const badTokenRes = await request(app)
       .get('/api/v1/admin/ai-governance')
       .set('X-Admin-Token', 'malformed-token-!@#');
     assert.strictEqual(badTokenRes.status, 401);
     assert.strictEqual(badTokenRes.body.error_code, 'ADMIN_UNAUTHORIZED');
+    assert.ok(badTokenRes.body.correlation_id);
 
     // c) Rol no autorizado (AUDITOR) en operación privilegiada HITL -> 403 Forbidden
     const forbiddenRes = await request(app)
@@ -108,12 +110,28 @@ describe('VelozTix Sesión 4 (Entrega 4) — Cumplimiento RBAC Admin, RegTech, I
     assert.strictEqual(hitlRes.headers['access-control-allow-origin'], allowedOrigin);
     assert.strictEqual(hitlRes.body.pii_exposed, false);
 
-    // e) Política CORS estricta: origen no autorizado NO recibe Access-Control-Allow-Origin
+    // e) Política CORS estricta: origen no autorizado y portal comprador (:5173) NO reciben Access-Control-Allow-Origin en /api/v1/admin/*
     const evilOriginRes = await request(app)
       .get('/api/v1/admin/overview')
       .set('Origin', 'https://evil.example.com')
       .set('X-Admin-Token', adminToken);
     assert.strictEqual(evilOriginRes.headers['access-control-allow-origin'], undefined);
+
+    const buyerPortalGetRes = await request(app)
+      .get('/api/v1/admin/overview')
+      .set('Origin', 'http://localhost:5173')
+      .set('X-Admin-Token', adminToken);
+    assert.strictEqual(buyerPortalGetRes.headers['access-control-allow-origin'], undefined);
+
+    const buyerPortalPreflightRes = await request(app)
+      .options('/api/v1/admin/overview')
+      .set('Origin', 'http://localhost:5173')
+      .set('Access-Control-Request-Method', 'GET')
+      .set('Access-Control-Request-Headers', 'X-Admin-Token');
+    assert.strictEqual(
+      buyerPortalPreflightRes.headers['access-control-allow-origin'],
+      undefined
+    );
   });
 
   // ==========================================================================

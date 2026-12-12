@@ -24,6 +24,7 @@ export interface AppConfig {
   aiInternalToken?: string;
   adminInternalToken?: string;
   corsOrigins?: string[];
+  adminAllowedOrigins?: string[];
   smtp?: {
     host?: string;
     port?: number;
@@ -82,6 +83,19 @@ const corsOrigins = process.env.CORS_ORIGINS
       .filter(Boolean)
   : defaultCorsOrigins;
 
+const defaultAdminAllowedOrigins = [
+  'http://localhost:5174',
+  'http://127.0.0.1:5174',
+  'http://localhost:4174',
+  'http://127.0.0.1:4174',
+];
+
+const adminAllowedOrigins = process.env.ADMIN_ALLOWED_ORIGINS
+  ? process.env.ADMIN_ALLOWED_ORIGINS.split(',')
+      .map((o) => o.trim())
+      .filter(Boolean)
+  : defaultAdminAllowedOrigins;
+
 const fallbackBcvRate =
   Math.round(
     (Number(process.env.BCV_FALLBACK_RATE || process.env.BCV_EXCHANGE_RATE) ||
@@ -97,9 +111,11 @@ function resolveAiInternalToken(): string {
   return envToken || crypto.randomBytes(24).toString('hex');
 }
 
-// Fail-closed si NODE_ENV=production no define ADMIN_INTERNAL_TOKEN; token efímero en dev/test
+// Fail-closed si NODE_ENV=production no define ADMIN_INTERNAL_TOKEN (o alias ADMIN_API_TOKEN); token efímero en dev/test
 function resolveAdminInternalToken(): string {
-  const envToken = process.env.ADMIN_INTERNAL_TOKEN?.trim();
+  const envToken =
+    process.env.ADMIN_INTERNAL_TOKEN?.trim() ||
+    process.env.ADMIN_API_TOKEN?.trim();
   if (nodeEnv === 'production' && !envToken) {
     throw new Error('ADMIN_INTERNAL_TOKEN is required in production (fail-closed).');
   }
@@ -150,6 +166,7 @@ export const config: AppConfig = {
   aiInternalToken: resolveAiInternalToken(),
   adminInternalToken: resolveAdminInternalToken(),
   corsOrigins,
+  adminAllowedOrigins,
   smtp: {
     host: resolveOptionalEnv('SMTP_HOST'),
     port: parsedSmtpPort && Number.isFinite(parsedSmtpPort) ? parsedSmtpPort : undefined,
