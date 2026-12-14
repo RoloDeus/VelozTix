@@ -506,4 +506,112 @@ describe('VelozTix Sesión 4 (Entrega 4) — Cumplimiento RBAC Admin, RegTech, I
     assert.strictEqual(regtechJson.body.pii_exposed, false);
     assert.strictEqual(JSON.stringify(regtechJson.body).includes('V-29000103'), false);
   });
+
+  // ==========================================================================
+  // 5. Soft-Lock 20 min descontado del stock, recuperación por mismo comprador, Sold Out y Restock
+  // ==========================================================================
+  it('S4-05: Expiración 5 min conserva descuento Soft-Lock 20 min, mismo comprador retoma sin duplicar, Sold Out bloquea (409) y Restock restaura aforo', async () => {
+    const initialStock = container.redis.getStock('evt-standup-chacao')!;
+    const buyerPii = {
+      full_name: 'Sofía Alejandra Torres',
+      national_id: 'V-29555111',
+      phone_number: '+584145551111',
+      email: 'sofia.hold@ucab.edu.ve',
+    };
+    const humanTelemetry = {
+      dwell_time: 26000,
+      scroll_depth: 84,
+      checkout_fill_time_ms: 8200,
+      keystroke_dynamics: { avg_flight_time_ms: 115, cursor_linearity_index: 0.22 },
+      copy_paste_flag: false,
+      tab_switch_count: 0,
+      device_fingerprint: 'dfp_s4_hold_flow',
+    };
+
+    // 1. Primera orden de 2 entradas -> availableStock baja en 2, reservedStock = 2
+    const firstOrder = await request(app)
+      .post('/api/v1/orders/authorize')
+      .set('X-VelozTix-API-Key', testConfig.apiKey)
+      .set('Idempotency-Key', 's4-hold-1')
+      .send({
+        event_id: 'evt-standup-chacao',
+        items: [{ ticket_tier_id: 'general', quantity: 2, unit_price_bs: 270.0 }],
+        buyer_pii: buyerPii,
+        telemetry: humanTelemetry,
+      });
+    assert.strictEqual(firstOrder.status, 201);
+    assert.strictEqual(firstOrder.body.soft_lock_resumed, false);
+    const stockAfterFirst = container.redis.getStock('evt-standup-chacao')!;
+    assert.strictEqual(stockAfterFirst.availableStock, initialStock.availableStock - 2);
+    assert.strictEqual(stockAfterFirst.reservedStock, 2);
+
+    // 2. Expirar TTL de 5 min vía /sandbox/expire-payment -> orden REVERSED pero cupo SIGUE descontado (Soft-Lock 20 min)
+    const expRes = await request(app)
+      .post('/api/v1/sandbox/expire-payment')
+      .send({ order_id: firstOrder.body.order_id });
+    assert.strictEqual(expRes.status, 200);
+    assert.strictEqual(expRes.body.hold_active, true);
+    assert.strictEqual(container.orderRepo.findById(firstOrder.body.order_id)?.status, 'REVERSED');
+    const stockAfterExpire = container.redis.getStock('evt-standup-chacao')!;
+    assert.strictEqual(stockAfterExpire.availableStock, initialStock.availableStock - 2);
+    assert.strictEqual(stockAfterExpire.reservedStock, 2);
+
+    // 3. Mismo comprador vuelve a ingresar mismos datos y 2 entradas -> retoma Soft-Lock sin descontar doble
+    const resumedOrder = await request(app)
+      .post('/api/v1/orders/authorize')
+      .set('X-VelozTix-API-Key', testConfig.apiKey)
+      .set('Idempotency-Key', 's4-hold-2')
+      .send({
+        event_id: 'evt-standup-chacao',
+        items: [{ ticket_tier_id: 'general', quantity: 2, unit_price_bs: 270.0 }],
+        buyer_pii: buyerPii,
+        telemetry: humanTelemetry,
+      });
+    assert.strictEqual(resumedOrder.status, 201);
+    assert.strictEqual(resumedOrder.body.soft_lock_resumed, true);
+    assert.strictEqual(resumedOrder.body.resumed_quantity, 2);
+    const stockAfterResume = container.redis.getStock('evt-standup-chacao')!;
+    assert.strictEqual(stockAfterResume.availableStock, initialStock.availableStock - 2);
+    assert.strictEqual(stockAfterResume.reservedStock, 2);
+
+    // 4. Confirmar pago -> pasa de reservedStock a soldStock y sigue descontado del total
+    const triggerRes = await request(app)
+      .post('/api/v1/sandbox/trigger-webhook')
+      .send({ order_id: resumedOrder.body.order_id, event_type: 'payment.captured' });
+    assert.strictEqual(triggerRes.status, 200);
+    const stockAfterPay = container.redis.getStock('evt-standup-chacao')!;
+    assert.strictEqual(stockAfterPay.availableStock, initialStock.availableStock - 2);
+    assert.strictEqual(stockAfterPay.reservedStock, 0);
+    assert.strictEqual(stockAfterPay.soldStock, initialStock.soldStock + 2);
+
+    // 5. Simular Sold Out -> availableStock = 0 y nuevas compras responden 409 STOCK_EXHAUSTED
+    const soldOutRes = await request(app).post('/api/v1/sandbox/events/evt-standup-chacao/sold-out');
+    assert.strictEqual(soldOutRes.status, 200);
+    assert.strictEqual(soldOutRes.body.stock.availableStock, 0);
+
+    const blockedBuyRes = await request(app)
+      .post('/api/v1/orders/authorize')
+      .set('X-VelozTix-API-Key', testConfig.apiKey)
+      .set('Idempotency-Key', 's4-soldout-attempt')
+      .send({
+        event_id: 'evt-standup-chacao',
+        items: [{ ticket_tier_id: 'general', quantity: 1, unit_price_bs: 270.0 }],
+        buyer_pii: {
+          full_name: 'Luis Miguel Pardo',
+          national_id: 'V-29555222',
+          phone_number: '+584145552222',
+          email: 'luis.soldout@ucab.edu.ve',
+        },
+        telemetry: humanTelemetry,
+      });
+    assert.strictEqual(blockedBuyRes.status, 409);
+    assert.strictEqual(blockedBuyRes.body.error_code, 'STOCK_EXHAUSTED');
+
+    // 6. Reabastecer evento -> restaura aforo original limpio (120 disponibles, 0 vendidas, 0 reservadas)
+    const restockRes = await request(app).post('/api/v1/sandbox/events/evt-standup-chacao/restock');
+    assert.strictEqual(restockRes.status, 200);
+    assert.strictEqual(restockRes.body.stock.availableStock, initialStock.totalStock);
+    assert.strictEqual(restockRes.body.stock.reservedStock, 0);
+    assert.strictEqual(restockRes.body.stock.soldStock, 0);
+  });
 });

@@ -267,6 +267,87 @@ export class InMemoryRedisService {
     return res ? { ...res } : null;
   }
 
+  /**
+   * Fuerza la expiración de Nivel 1 (TTL de pago 5 min) preservando el Soft-Lock de 20 min
+   * para que el cupo siga descontado del stock público (`availableStock`) y retenido en `reservedStock`.
+   */
+  expirePaymentKeepHold(orderId: string): {
+    expired: boolean;
+    holdActive: boolean;
+    holdExpiresAtMs: number | null;
+    stock: StockState | null;
+  } {
+    const res = this.reservations.get(orderId);
+    if (!res) {
+      return { expired: false, holdActive: false, holdExpiresAtMs: null, stock: null };
+    }
+
+    const { eventId, customerHash } = res;
+    res.expiresAtMs = this.clock.nowMs();
+    this.sweepExpiredReservations();
+
+    const hold = customerHash ? this.getInventoryHold(eventId, customerHash) : null;
+    return {
+      expired: true,
+      holdActive: Boolean(hold),
+      holdExpiresAtMs: hold ? hold.expiresAtMs : null,
+      stock: this.getStock(eventId),
+    };
+  }
+
+  /**
+   * Simula estado Sold Out (0 disponibles) para demostración de flujo agotado.
+   */
+  setEventSoldOut(eventId: string): StockState | null {
+    const state = this.stockMap.get(eventId);
+    if (!state) return null;
+
+    for (const [orderId, res] of this.reservations.entries()) {
+      if (res.eventId === eventId) {
+        this.reservations.delete(orderId);
+      }
+    }
+    for (const [holdKey, hold] of this.inventoryHolds.entries()) {
+      if (hold.eventId === eventId) {
+        this.inventoryHolds.delete(holdKey);
+      }
+    }
+
+    state.availableStock = 0;
+    state.reservedStock = 0;
+    state.soldStock = state.totalStock;
+    return { ...state };
+  }
+
+  /**
+   * Restaura el inventario de un evento a su aforo original limpio (para demostración de flujo).
+   */
+  restockEvent(eventId: string, originalTotalStock?: number): StockState | null {
+    const state = this.stockMap.get(eventId);
+    const total = originalTotalStock ?? state?.totalStock;
+    if (total === undefined) return null;
+
+    for (const [orderId, res] of this.reservations.entries()) {
+      if (res.eventId === eventId) {
+        this.reservations.delete(orderId);
+      }
+    }
+    for (const [holdKey, hold] of this.inventoryHolds.entries()) {
+      if (hold.eventId === eventId) {
+        this.inventoryHolds.delete(holdKey);
+      }
+    }
+
+    const nextState: StockState = {
+      totalStock: total,
+      availableStock: total,
+      reservedStock: 0,
+      soldStock: 0,
+    };
+    this.stockMap.set(eventId, nextState);
+    return { ...nextState };
+  }
+
   onReservationExpired(listener: ReservationExpiredListener): void {
     this.expirationListeners.push(listener);
   }

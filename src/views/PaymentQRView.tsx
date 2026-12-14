@@ -278,6 +278,15 @@ export const PaymentQRView: React.FC<PaymentQRViewProps> = ({
             <>
               {/* Resumen Superior */}
               <div className="text-center">
+                {order.softLockResumed && (
+                  <div className="mb-4 inline-flex items-center gap-2 rounded-2xl border border-emerald-500/40 bg-emerald-950/50 px-4 py-2 text-xs font-semibold text-emerald-200">
+                    <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-400" />
+                    <span>
+                      Cupo retenido recuperado (Soft-Lock 20 min): continuamos tu orden con tus{' '}
+                      {order.quantity} {order.quantity === 1 ? 'entrada apartada' : 'entradas apartadas'} sin duplicar el descuento.
+                    </span>
+                  </div>
+                )}
                 <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
                   Orden #{order.id} · {order.quantity}{' '}
                   {order.quantity === 1 ? 'Entrada' : 'Entradas'}

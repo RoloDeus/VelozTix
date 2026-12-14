@@ -267,6 +267,7 @@ export class OrderService {
     }
 
     // 5. Atomic Stock Reservation (Doble TTL: Pago 300s + Soft-Lock 1200s por customer_hash)
+    const existingHoldBefore = this.redis.getInventoryHold(event.event_id, customerHash);
     const orderId = `ord_vz_${Math.floor(10000000 + Math.random() * 89999999)}`;
     const reserved = this.redis.reserveStock(
       event.event_id,
@@ -388,6 +389,8 @@ export class OrderService {
           ? new Date(activeHold.expiresAtMs).toISOString()
           : null,
         inventory_hold_ttl_seconds: holdRemainingSec,
+        soft_lock_resumed: Boolean(existingHoldBefore),
+        resumed_quantity: existingHoldBefore ? existingHoldBefore.quantity : 0,
       },
     };
   }

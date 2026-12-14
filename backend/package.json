@@ -20,7 +20,8 @@
     "cors": "^2.8.5",
     "dotenv": "^16.4.7",
     "express": "^4.21.2",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "veloztix-frontend": "file:.."
   },
   "devDependencies": {
     "@types/cors": "^2.8.17",

@@ -80,6 +80,8 @@ export interface OrderAuthorizationResponseDto {
   expires_at: string;
   inventory_hold_expires_at?: string | null;
   inventory_hold_ttl_seconds?: number;
+  soft_lock_resumed?: boolean;
+  resumed_quantity?: number;
 }
 
 export interface FraudRejectionResponseDto {

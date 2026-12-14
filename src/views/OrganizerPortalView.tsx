@@ -72,6 +72,8 @@ interface OrganizerPortalViewProps {
   onCancelOrderManually: (orderId: string) => void;
   onExecuteReconciliation: () => Promise<void>;
   onPreviewEventAsBuyer: (event: EventItem) => void;
+  onSimulateSoldOut?: (eventId: string) => Promise<void>;
+  onRestockEvent?: (eventId: string) => Promise<void>;
   onRefreshAnalytics?: () => void | Promise<void>;
   onTicketRedeemed?: () => void;
 }
@@ -169,6 +171,8 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
   onCancelOrderManually,
   onExecuteReconciliation,
   onPreviewEventAsBuyer,
+  onSimulateSoldOut,
+  onRestockEvent,
   onRefreshAnalytics,
   onTicketRedeemed,
 }) => {
@@ -390,17 +394,29 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => {
-            setCreateEventError(null);
-            setIsCreateModalOpen(true);
-          }}
-          className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-violet-600 to-emerald-500 px-5 py-3 text-sm font-bold text-white shadow-lg shadow-violet-600/25 transition hover:brightness-110"
-        >
-          <Plus className="h-4 w-4" />
-          <span>Crear Nuevo Evento</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-2.5">
+          {onRestockEvent && (
+            <button
+              type="button"
+              onClick={() => void onRestockEvent('all')}
+              className="inline-flex items-center gap-2 rounded-2xl border border-emerald-500/40 bg-emerald-500/10 px-4 py-3 text-xs font-bold text-emerald-200 transition hover:bg-emerald-500/20"
+            >
+              <RefreshCw className="h-4 w-4" />
+              <span>Reabastecer Stock Original</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setCreateEventError(null);
+              setIsCreateModalOpen(true);
+            }}
+            className="inline-flex items-center gap-2 rounded-2xl bg-gradient-to-r from-violet-600 to-emerald-500 px-5 py-3 text-sm font-bold text-white shadow-lg shadow-violet-600/25 transition hover:brightness-110"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Crear Nuevo Evento</span>
+          </button>
+        </div>
       </div>
 
       {/* Navegación de las 4 Pestañas Comerciales */}
@@ -595,24 +611,52 @@ export const OrganizerPortalView: React.FC<OrganizerPortalViewProps> = ({
                 </div>
 
                 {/* Botones inferiores */}
-                <div className="mt-5 flex gap-2.5">
-                  <button
-                    type="button"
-                    onClick={() => setShareModalEvent(ev)}
-                    className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-violet-500/40 bg-violet-500/10 px-4 py-2.5 text-xs font-bold text-violet-200 transition hover:bg-violet-500/20"
-                  >
-                    <QrCode className="h-4 w-4" />
-                    <span>QR para Instagram Story</span>
-                  </button>
+                <div className="mt-5 space-y-2.5">
+                  <div className="flex gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => setShareModalEvent(ev)}
+                      className="flex flex-1 items-center justify-center gap-2 rounded-xl border border-violet-500/40 bg-violet-500/10 px-4 py-2.5 text-xs font-bold text-violet-200 transition hover:bg-violet-500/20"
+                    >
+                      <QrCode className="h-4 w-4" />
+                      <span>QR para Instagram Story</span>
+                    </button>
 
-                  <button
-                    type="button"
-                    onClick={() => onPreviewEventAsBuyer(ev)}
-                    className="flex items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-800/80 px-4 py-2.5 text-xs font-semibold text-zinc-200 transition hover:bg-zinc-800 hover:text-white"
-                  >
-                    <Eye className="h-4 w-4" />
-                    <span>Ver página</span>
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => onPreviewEventAsBuyer(ev)}
+                      className="flex items-center justify-center gap-1.5 rounded-xl border border-zinc-700 bg-zinc-800/80 px-4 py-2.5 text-xs font-semibold text-zinc-200 transition hover:bg-zinc-800 hover:text-white"
+                    >
+                      <Eye className="h-4 w-4" />
+                      <span>Ver página</span>
+                    </button>
+                  </div>
+
+                  {(onSimulateSoldOut || onRestockEvent) && (
+                    <div className="flex gap-2">
+                      {onSimulateSoldOut && (
+                        <button
+                          type="button"
+                          disabled={ev.availableCount === 0}
+                          onClick={() => void onSimulateSoldOut(ev.id)}
+                          className="flex-1 rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-[11px] font-bold text-rose-200 transition hover:bg-rose-500/20 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          {ev.availableCount === 0
+                            ? 'Evento en Sold Out'
+                            : 'Simular Sold Out (0 cupos)'}
+                        </button>
+                      )}
+                      {onRestockEvent && (
+                        <button
+                          type="button"
+                          onClick={() => void onRestockEvent(ev.id)}
+                          className="flex-1 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3 py-2 text-[11px] font-bold text-emerald-200 transition hover:bg-emerald-500/20"
+                        >
+                          Reabastecer ({ev.totalCapacity} cupos)
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
             );

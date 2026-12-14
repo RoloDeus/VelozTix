@@ -280,7 +280,9 @@ export function createApp(
   const sandboxRouter = createSandboxRouter(
     container.orderRepo,
     container.webhookService,
-    container.cryptoService
+    container.cryptoService,
+    container.redis,
+    container.eventRepo
   );
   app.use('/api/v1/sandbox', sandboxRouter);
 

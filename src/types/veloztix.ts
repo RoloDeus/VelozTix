@@ -160,6 +160,8 @@ export interface TicketOrder {
   reconciled: boolean;
   redeemedTicketsCount?: number;
   isRedeemed?: boolean;
+  softLockResumed?: boolean;
+  resumedQuantity?: number;
   buyerProfileInternal: 'fan_directo' | 'indeciso';
 }
 

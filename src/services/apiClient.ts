@@ -388,6 +388,32 @@ let localEvaluatedSessions = 100;
 let localLatenciesMs: number[] = [14, 16, 18, 15, 19];
 let cachedLiveAnalytics: AudienceAnalyticsSummary | null = null;
 
+interface LocalSoftLockEntry {
+  eventId: string;
+  customerHash: string;
+  quantity: number;
+  expiresAtMs: number;
+}
+const localSoftLocks = new Map<string, LocalSoftLockEntry>();
+
+function buildLocalHoldKey(eventId: string, customerHash: string): string {
+  return `${eventId}::${customerHash}`;
+}
+
+function getActiveLocalSoftLock(
+  eventId: string,
+  customerHash: string
+): LocalSoftLockEntry | null {
+  const key = buildLocalHoldKey(eventId, customerHash);
+  const entry = localSoftLocks.get(key);
+  if (!entry) return null;
+  if (entry.expiresAtMs <= Date.now()) {
+    localSoftLocks.delete(key);
+    return null;
+  }
+  return entry;
+}
+
 const BOT_BLOCKED_UI_MESSAGE =
   'Detectamos una actividad inusual en tu sesión. Por favor ingresa tus datos manualmente e inténtalo de nuevo.';
 
@@ -529,7 +555,9 @@ export async function createTicketReservation(
   if (!event) {
     throw new Error('El evento seleccionado no está disponible.');
   }
-  if (event.availableCount < quantity) {
+  const localCustomerHashPreview = await generateCustomerHash(buyer);
+  const localHoldPreview = getActiveLocalSoftLock(eventId, localCustomerHashPreview);
+  if (!isBackendLive && event.availableCount + (localHoldPreview?.quantity ?? 0) < quantity) {
     throw new Error('No quedan suficientes cupos disponibles para esta cantidad.');
   }
 
@@ -645,16 +673,30 @@ export async function createTicketReservation(
       }
 
       const totalBs = authData.amount_bs || pricing.totalBs;
+      const resumedFromSoftLock = Boolean(authData.soft_lock_resumed);
+      const resumedQty = resumedFromSoftLock ? Number(authData.resumed_quantity || 0) : 0;
+      const deltaQty = quantity - resumedQty;
 
       eventsStore = eventsStore.map((ev) =>
         ev.id === eventId
           ? {
               ...ev,
-              availableCount: Math.max(0, ev.availableCount - quantity),
-              reservedCount: ev.reservedCount + quantity,
+              availableCount: Math.max(0, ev.availableCount - deltaQty),
+              reservedCount: Math.max(0, ev.reservedCount + deltaQty),
             }
           : ev
       );
+      if (authData.customer_hash) {
+        localSoftLocks.set(buildLocalHoldKey(event.id, authData.customer_hash), {
+          eventId: event.id,
+          customerHash: authData.customer_hash,
+          quantity,
+          expiresAtMs: authData.inventory_hold_expires_at
+            ? new Date(authData.inventory_hold_expires_at).getTime()
+            : Date.now() + INVENTORY_HOLD_TTL_SECONDS * 1000,
+        });
+      }
+      void fetchLiveEvents();
 
       const dynamicQrString =
         authData.qr_dynamic_payload?.qr_string_token ||
@@ -699,6 +741,8 @@ export async function createTicketReservation(
         },
         gatePassQr: '',
         reconciled: false,
+        softLockResumed: resumedFromSoftLock,
+        resumedQuantity: resumedQty,
         buyerProfileInternal:
           authData.ai_evaluation?.profile_tag === 'COMPRADOR_INDECISO'
             ? 'indeciso'
@@ -722,7 +766,7 @@ export async function createTicketReservation(
   // ==========================================
   // FALLBACK AUTÓNOMO 100% EN MEMORIA
   // ==========================================
-  const customerHash = await generateCustomerHash(buyer);
+  const customerHash = localCustomerHashPreview;
   const silentEval = evaluateSilentTelemetry(telemetry);
   localEvaluatedSessions += 1;
   localLatenciesMs.push(silentEval.inferenceLatencyMs);
@@ -733,15 +777,31 @@ export async function createTicketReservation(
     throw new Error(BOT_BLOCKED_UI_MESSAGE);
   }
 
+  const existingLocalHold = getActiveLocalSoftLock(eventId, customerHash);
+  const localResumedQty = existingLocalHold ? existingLocalHold.quantity : 0;
+  const localDeltaQty = quantity - localResumedQty;
+  if (event.availableCount < localDeltaQty) {
+    throw new Error('No quedan suficientes cupos disponibles para esta cantidad.');
+  }
+
   eventsStore = eventsStore.map((ev) =>
     ev.id === eventId
       ? {
           ...ev,
-          availableCount: ev.availableCount - quantity,
-          reservedCount: ev.reservedCount + quantity,
+          availableCount: Math.max(0, ev.availableCount - localDeltaQty),
+          reservedCount: Math.max(0, ev.reservedCount + localDeltaQty),
         }
       : ev
   );
+
+  const holdExpiresAtMs =
+    existingLocalHold?.expiresAtMs ?? Date.now() + INVENTORY_HOLD_TTL_SECONDS * 1000;
+  localSoftLocks.set(buildLocalHoldKey(eventId, customerHash), {
+    eventId,
+    customerHash,
+    quantity,
+    expiresAtMs: holdExpiresAtMs,
+  });
 
   const ttlSeconds = ORDER_TTL_SECONDS;
   const expiresAtIso = new Date(Date.now() + ttlSeconds * 1000).toISOString();
@@ -779,13 +839,16 @@ export async function createTicketReservation(
       qrPayload: `PAGO_MOVIL|BANCO:0105|RIF:J504829103|TEL:04142889010|MONTO_BS:${pricing.totalBs.toFixed(2)}|MONTO_USD:${pricing.totalUsd.toFixed(2)}|REF:${clientOrderId}`,
       expiresAtIso,
       ttlSeconds,
-      inventoryHoldExpiresAtIso: new Date(
-        Date.now() + INVENTORY_HOLD_TTL_SECONDS * 1000
-      ).toISOString(),
-      inventoryHoldTtlSeconds: INVENTORY_HOLD_TTL_SECONDS,
+      inventoryHoldExpiresAtIso: new Date(holdExpiresAtMs).toISOString(),
+      inventoryHoldTtlSeconds: Math.max(
+        0,
+        Math.floor((holdExpiresAtMs - Date.now()) / 1000)
+      ),
     },
     gatePassQr: '',
     reconciled: false,
+    softLockResumed: Boolean(existingLocalHold),
+    resumedQuantity: localResumedQty,
     buyerProfileInternal:
       silentEval.buyerProfile === 'indeciso' ? 'indeciso' : 'fan_directo',
   };
@@ -875,6 +938,7 @@ export async function confirmTicketOrderPayment(
   };
 
   ordersStore = ordersStore.map((o) => (o.id === orderId ? updated : o));
+  localSoftLocks.delete(buildLocalHoldKey(existing.eventId, existing.customerHashInternal));
   return updated;
 }
 
@@ -930,7 +994,123 @@ export function cancelOrReverseTicketOrder(orderId: string): TicketOrder {
   };
 
   ordersStore = ordersStore.map((o) => (o.id === orderId ? updated : o));
+  localSoftLocks.delete(buildLocalHoldKey(existing.eventId, existing.customerHashInternal));
   return updated;
+}
+
+/**
+ * Expiración del TTL de pago (05:00 / 300s) conservando el Soft-Lock de 20 minutos:
+ * La orden pasa a REVERSED, pero las entradas SIGUEN descontadas de `availableCount` (retenidas en `reservedCount`)
+ * para que el mismo comprador pueda retomar su pago con los mismos datos sin perder su cupo.
+ */
+export async function expireTicketOrderKeepHold(orderId: string): Promise<TicketOrder> {
+  const existing = ordersStore.find((o) => o.id === orderId);
+  if (!existing) {
+    throw new Error('No se encontró la orden.');
+  }
+
+  try {
+    await fetch(`${BACKEND_BASE_URL}/sandbox/expire-payment`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ order_id: existing.id }),
+    });
+    await fetchLiveEvents();
+  } catch {
+    // Modo offline: mantiene reservedCount y availableCount sin devolver al pool público
+  }
+
+  const holdExpiresAtMs = existing.pagoMovil.inventoryHoldExpiresAtIso
+    ? new Date(existing.pagoMovil.inventoryHoldExpiresAtIso).getTime()
+    : Date.now() + INVENTORY_HOLD_TTL_SECONDS * 1000;
+  localSoftLocks.set(buildLocalHoldKey(existing.eventId, existing.customerHashInternal), {
+    eventId: existing.eventId,
+    customerHash: existing.customerHashInternal,
+    quantity: existing.quantity,
+    expiresAtMs: holdExpiresAtMs,
+  });
+
+  const updated: TicketOrder = {
+    ...existing,
+    status: 'cancelled',
+    gatePassQr: '',
+    reconciled: false,
+  };
+  ordersStore = ordersStore.map((o) => (o.id === orderId ? updated : o));
+  return updated;
+}
+
+/**
+ * Simula estado Sold Out (0 entradas disponibles) en un evento para demostración de flujo agotado.
+ */
+export async function simulateEventSoldOut(eventId: string): Promise<void> {
+  try {
+    await fetch(`${BACKEND_BASE_URL}/sandbox/events/${encodeURIComponent(eventId)}/sold-out`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
+  } catch {
+    // Fallback local
+  }
+
+  for (const [key, hold] of localSoftLocks.entries()) {
+    if (hold.eventId === eventId) {
+      localSoftLocks.delete(key);
+    }
+  }
+
+  eventsStore = eventsStore.map((ev) =>
+    ev.id === eventId
+      ? {
+          ...ev,
+          availableCount: 0,
+          reservedCount: 0,
+          soldCount: ev.totalCapacity,
+        }
+      : ev
+  );
+  await fetchLiveEvents();
+}
+
+/**
+ * Restaura el stock de un evento (o 'all' para todos) a su aforo original limpio.
+ */
+export async function restockEventToOriginal(eventId: string): Promise<void> {
+  try {
+    await fetch(`${BACKEND_BASE_URL}/sandbox/events/${encodeURIComponent(eventId)}/restock`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+    });
+  } catch {
+    // Fallback local
+  }
+
+  if (eventId === 'all') {
+    localSoftLocks.clear();
+    eventsStore = eventsStore.map((ev) => ({
+      ...ev,
+      availableCount: ev.totalCapacity,
+      reservedCount: 0,
+      soldCount: 0,
+    }));
+  } else {
+    for (const [key, hold] of localSoftLocks.entries()) {
+      if (hold.eventId === eventId) {
+        localSoftLocks.delete(key);
+      }
+    }
+    eventsStore = eventsStore.map((ev) =>
+      ev.id === eventId
+        ? {
+            ...ev,
+            availableCount: ev.totalCapacity,
+            reservedCount: 0,
+            soldCount: 0,
+          }
+        : ev
+    );
+  }
+  await fetchLiveEvents();
 }
 
 export interface TicketEmailDispatchResult {

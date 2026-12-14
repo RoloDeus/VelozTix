@@ -281,6 +281,20 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 </div>
               </div>
 
+              {selectedEvent.availableCount < 1 && (
+                <div
+                  role="alert"
+                  className="mt-5 rounded-xl border border-rose-500/40 bg-rose-950/45 p-4 text-center"
+                >
+                  <p className="text-xs font-extrabold uppercase tracking-wider text-rose-300">
+                    SOLD OUT · AFORO COMPLETO
+                  </p>
+                  <p className="mt-1 text-[13px] leading-relaxed text-rose-200/90">
+                    ¡Entradas agotadas! Este evento no tiene cupos públicos disponibles en este momento.
+                  </p>
+                </div>
+              )}
+
               <button
                 type="button"
                 disabled={selectedEvent.availableCount < 1}
@@ -288,7 +302,11 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                 className="mt-6 flex w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-violet-600 to-emerald-500 px-6 py-3.5 text-[15px] font-semibold text-white shadow-lg shadow-violet-600/20 transition-[filter] duration-200 hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50"
               >
                 <Ticket className="h-5 w-5" />
-                <span>Comprar Entradas</span>
+                <span>
+                  {selectedEvent.availableCount < 1
+                    ? 'Entradas Agotadas (Sold Out)'
+                    : 'Comprar Entradas'}
+                </span>
               </button>
 
               <p className="mt-3 text-center text-[13px] text-zinc-500">
@@ -480,11 +498,23 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
                   </div>
 
                   <div className="flex items-center gap-4">
-                    <span className="text-[13px] font-medium text-emerald-400 tabular-nums">
-                      {event.availableCount} disponibles
-                    </span>
-                    <span className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-4 py-2 text-[13px] font-semibold text-white transition-colors duration-200 group-hover:bg-violet-500">
-                      <span>Ver evento</span>
+                    {event.availableCount < 1 ? (
+                      <span className="inline-flex items-center rounded-full border border-rose-500/40 bg-rose-500/15 px-3 py-1 text-[12px] font-extrabold uppercase tracking-wide text-rose-300">
+                        SOLD OUT
+                      </span>
+                    ) : (
+                      <span className="text-[13px] font-medium text-emerald-400 tabular-nums">
+                        {event.availableCount} disponibles
+                      </span>
+                    )}
+                    <span
+                      className={`inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-[13px] font-semibold text-white transition-colors duration-200 ${
+                        event.availableCount < 1
+                          ? 'bg-zinc-800 text-zinc-300 group-hover:bg-zinc-700'
+                          : 'bg-violet-600 group-hover:bg-violet-500'
+                      }`}
+                    >
+                      <span>{event.availableCount < 1 ? 'Agotado' : 'Ver evento'}</span>
                       <ArrowUpRight className="h-4 w-4 transition-transform duration-200 group-hover:translate-x-0.5 group-hover:-translate-y-0.5" />
                     </span>
                   </div>

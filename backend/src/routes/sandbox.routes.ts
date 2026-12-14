@@ -1,14 +1,18 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { OrderRepository } from '../db/repositories/order.repository.js';
+import { EventRepository } from '../db/repositories/event.repository.js';
 import { WebhookService } from '../services/webhook.service.js';
 import { PrivacyCryptoService } from '../services/privacy-crypto.service.js';
+import { InMemoryRedisService } from '../services/redis-simulator.service.js';
 import { PagoMovilWebhookPayloadDto } from '../types/openapi.js';
 import { INSTAWEB_SANDBOX_LABEL } from '../services/instaweb-adapter.service.js';
 
 export function createSandboxRouter(
   orderRepo: OrderRepository,
   webhookService: WebhookService,
-  cryptoService: PrivacyCryptoService
+  cryptoService: PrivacyCryptoService,
+  redis?: InMemoryRedisService,
+  eventRepo?: EventRepository
 ): Router {
   const router = Router();
 
@@ -95,6 +99,138 @@ export function createSandboxRouter(
         res.status(result.status).json({
           error_code: result.errorCode,
           message: result.message,
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // POST /api/v1/sandbox/expire-payment
+  // Simula el vencimiento del TTL de pago (05:00) conservando el Soft-Lock de 20 minutos
+  // para que el cupo permanezca descontado del stock disponible público hasta que el comprador retome o venzan los 20 min.
+  router.post(
+    '/expire-payment',
+    (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const { order_id } = req.body || {};
+        if (!order_id || typeof order_id !== 'string') {
+          res.status(400).json({
+            error_code: 'MISSING_ORDER_ID',
+            message: 'El campo order_id es obligatorio.',
+          });
+          return;
+        }
+        if (!redis) {
+          res.status(503).json({
+            error_code: 'REDIS_UNAVAILABLE',
+            message: 'Servicio de inventario en memoria no disponible.',
+          });
+          return;
+        }
+
+        const order = orderRepo.findById(order_id);
+        if (!order) {
+          res.status(404).json({
+            error_code: 'ORDER_NOT_FOUND',
+            message: `No se encontró la orden con id ${order_id}`,
+          });
+          return;
+        }
+
+        const result = redis.expirePaymentKeepHold(order_id);
+        res.status(200).json({
+          status: result.holdActive ? 'expired_with_soft_lock' : 'expired',
+          order_id,
+          hold_active: result.holdActive,
+          inventory_hold_expires_at: result.holdExpiresAtMs
+            ? new Date(result.holdExpiresAtMs).toISOString()
+            : null,
+          stock: result.stock,
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // POST /api/v1/sandbox/events/:event_id/sold-out
+  // Simula agotamiento total (Sold Out) de un evento para probar el flujo sin entradas disponibles.
+  router.post(
+    '/events/:event_id/sold-out',
+    (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const { event_id } = req.params;
+        if (!redis) {
+          res.status(503).json({
+            error_code: 'REDIS_UNAVAILABLE',
+            message: 'Servicio de inventario en memoria no disponible.',
+          });
+          return;
+        }
+
+        const stock = redis.setEventSoldOut(event_id);
+        if (!stock) {
+          res.status(404).json({
+            error_code: 'EVENT_NOT_FOUND',
+            message: `No se encontró stock activo para el evento ${event_id}.`,
+          });
+          return;
+        }
+
+        res.status(200).json({
+          status: 'sold_out_simulated',
+          event_id,
+          stock,
+        });
+      } catch (err) {
+        next(err);
+      }
+    }
+  );
+
+  // POST /api/v1/sandbox/events/:event_id/restock
+  // Restaura el stock de un evento (o de todos si event_id === 'all') a su aforo original.
+  router.post(
+    '/events/:event_id/restock',
+    (req: Request, res: Response, next: NextFunction) => {
+      try {
+        const { event_id } = req.params;
+        if (!redis) {
+          res.status(503).json({
+            error_code: 'REDIS_UNAVAILABLE',
+            message: 'Servicio de inventario en memoria no disponible.',
+          });
+          return;
+        }
+
+        if (event_id === 'all') {
+          const allEvents = eventRepo ? eventRepo.findAll() : [];
+          const restored = allEvents.map((ev) => ({
+            event_id: ev.event_id,
+            stock: redis.restockEvent(ev.event_id, ev.total_stock),
+          }));
+          res.status(200).json({
+            status: 'all_events_restocked',
+            restored,
+          });
+          return;
+        }
+
+        const ev = eventRepo?.findById(event_id);
+        const stock = redis.restockEvent(event_id, ev?.total_stock);
+        if (!stock) {
+          res.status(404).json({
+            error_code: 'EVENT_NOT_FOUND',
+            message: `No se encontró el evento ${event_id}.`,
+          });
+          return;
+        }
+
+        res.status(200).json({
+          status: 'event_restocked',
+          event_id,
+          stock,
         });
       } catch (err) {
         next(err);

@@ -18,6 +18,7 @@ import {
   confirmTicketOrderPayment,
   createOrganizerEvent,
   createTicketReservation,
+  expireTicketOrderKeepHold,
   fetchLiveAudienceAnalytics,
   fetchLiveBcvRate,
   fetchLiveEvents,
@@ -32,7 +33,9 @@ import {
   getReconciliationSummary,
   incrementEventViewCount,
   PaginationMeta,
+  restockEventToOriginal,
   runCommercialReconciliation,
+  simulateEventSoldOut,
 } from './services/apiClient';
 import { useBehavioralTelemetry } from './hooks/useBehavioralTelemetry';
 import { Navbar } from './components/Navbar';
@@ -227,13 +230,24 @@ export function App() {
     }
   };
 
-  // Secuencia 3a: Expiración TTL (05:00 / 300s) -> Libera cupo (REVERSED) conservando evento y cantidad para reintento ágil
+  // Secuencia 3a: Expiración TTL (05:00 / 300s) -> Pasa orden a REVERSED pero MANTIENE Soft-Lock de 20 min descontado del stock público
   const handleExpireOrder = useCallback(() => {
     if (!activeOrder) return;
-    cancelOrReverseTicketOrder(activeOrder.id);
-    enforceZeroPersistentPiiStorage();
-    refreshStoreViews();
-  }, [activeOrder, refreshStoreViews]);
+    void expireTicketOrderKeepHold(activeOrder.id).then(() => {
+      enforceZeroPersistentPiiStorage();
+      refreshStoreViews();
+      void loadOrdersPage(ordersPage, ordersFilter);
+      void loadReconciliationPage(reconciliationPage);
+    });
+  }, [
+    activeOrder,
+    loadOrdersPage,
+    loadReconciliationPage,
+    ordersFilter,
+    ordersPage,
+    reconciliationPage,
+    refreshStoreViews,
+  ]);
 
   // Secuencia 3b: Reintento Ágil al Expirar -> Conserva selectedEventId y ticketQty sin persistir PII en localStorage
   const handleRetryNewOrder = useCallback(() => {
@@ -343,6 +357,16 @@ export function App() {
     handleSelectEvent(ev);
   };
 
+  const handleSimulateSoldOut = async (eventId: string) => {
+    await simulateEventSoldOut(eventId);
+    refreshStoreViews();
+  };
+
+  const handleRestockEvent = async (eventId: string) => {
+    await restockEventToOriginal(eventId);
+    refreshStoreViews();
+  };
+
   return (
     <div className="min-h-screen flex flex-col">
       <Navbar
@@ -441,6 +465,8 @@ export function App() {
             onCancelOrderManually={handleManualCancelFromOrganizer}
             onExecuteReconciliation={handleRunReconciliation}
             onPreviewEventAsBuyer={handlePreviewEventFromOrganizer}
+            onSimulateSoldOut={handleSimulateSoldOut}
+            onRestockEvent={handleRestockEvent}
             onRefreshAnalytics={refreshAnalyticsLive}
             onTicketRedeemed={() => {
               void loadOrdersPage(ordersPage, ordersFilter);
